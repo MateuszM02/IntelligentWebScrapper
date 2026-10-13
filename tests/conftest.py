@@ -258,7 +258,7 @@ def fake_claude(tmp_path, monkeypatch):
         f"counter = pathlib.Path({str(counter)!r})\n"
         "n = int(counter.read_text() or 0) + 1 if counter.exists() else 1\n"
         "counter.write_text(str(n))\n"
-        "data = sys.stdin.read()\n"
+        "data = sys.stdin.buffer.read().decode('utf-8')\n"
         f"pathlib.Path({str(stdin_dump)!r}).write_text(data, encoding='utf-8')\n"
         f"pathlib.Path({str(argv_dump)!r}).write_text(json.dumps(sys.argv[1:]), encoding='utf-8')\n"
         f"good = json.loads({json.dumps(json.dumps(GOOD_SCHEMA))})\n"

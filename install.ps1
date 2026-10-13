@@ -53,12 +53,28 @@ function Install-Git {
         Write-Warning "winget could not install Git (exit $LASTEXITCODE); trying the direct download."
     }
     $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "64-bit" }
-    $release = Invoke-RestMethod "https://api.github.com/repos/git-for-windows/git/releases/latest" -Headers @{ "User-Agent" = "mm-scraper-installer" }
-    $asset = $release.assets | Where-Object { $_.name -match "^Git-.*-$arch\.exe$" } | Select-Object -First 1
-    if (-not $asset) { throw "No Git installer for this system was found at github.com/git-for-windows/git/releases" }
-    $file = Join-Path ([IO.Path]::GetTempPath()) $asset.name
-    Write-Host "Downloading $($asset.name)..."
-    Invoke-WebRequest $asset.browser_download_url -OutFile $file -UseBasicParsing
+    $name = $null; $url = $null
+    try {
+        $headers = @{ "User-Agent" = "mm-scraper-installer" }
+        if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $($env:GITHUB_TOKEN)" }   # avoids API rate limits on shared CI machines
+        $release = Invoke-RestMethod "https://api.github.com/repos/git-for-windows/git/releases/latest" -Headers $headers
+        $asset = $release.assets | Where-Object { $_.name -match "^Git-.*-$arch\.exe$" } | Select-Object -First 1
+        if ($asset) { $name = $asset.name; $url = $asset.browser_download_url }
+    } catch { Write-Host "(GitHub API unavailable: $($_.Exception.Message); using the release page instead)" }
+    if (-not $url) {
+        # The 'latest' page redirects to the newest tag, e.g. v2.47.1.windows.2 -> Git-2.47.1.2-64-bit.exe
+        $resp = Invoke-WebRequest "https://github.com/git-for-windows/git/releases/latest" -UseBasicParsing
+        $final = if ($resp.BaseResponse.ResponseUri) { $resp.BaseResponse.ResponseUri.AbsoluteUri } else { $resp.BaseResponse.RequestMessage.RequestUri.AbsoluteUri }
+        if ($final -notmatch "/tag/(v[\d.]+\.windows\.\d+)$") { throw "Could not find the latest Git for Windows release ($final)" }
+        $tag = $Matches[1]
+        if ($tag -notmatch "^v(\d+\.\d+\.\d+)\.windows\.(\d+)$") { throw "Unexpected Git for Windows tag: $tag" }
+        $version = if ($Matches[2] -eq "1") { $Matches[1] } else { "$($Matches[1]).$($Matches[2])" }
+        $name = "Git-$version-$arch.exe"
+        $url = "https://github.com/git-for-windows/git/releases/download/$tag/$name"
+    }
+    $file = Join-Path ([IO.Path]::GetTempPath()) $name
+    Write-Host "Downloading $name..."
+    Invoke-WebRequest $url -OutFile $file -UseBasicParsing
     try {
         $p = Start-Process $file -ArgumentList "/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES" -Wait -PassThru
         if ($p.ExitCode -ne 0) { throw "The Git installer exited with code $($p.ExitCode)" }
