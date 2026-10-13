@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import pty
 import shutil
 import stat
 import subprocess
@@ -26,11 +25,13 @@ def box(tmp_path):
     """A PATH that holds only fake tools, so 'git' and 'claude' are missing until installed."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name in ("sh", "bash", "id", "uname", "dirname", "cat", "grep", "chmod", "touch", "mkdir"):
+    for name in ("sh", "bash", "id", "dirname", "cat", "grep", "chmod", "touch", "mkdir"):
         found = shutil.which(name)
         if found:
             (bin_dir / name).symlink_to(found)
     log = tmp_path / "calls.log"
+    _exe(bin_dir / "uname", 'echo Linux\n')          # the Linux code path, whatever OS runs the test
+    _exe(bin_dir / "sudo", 'exec "$@"\n')           # runners are not root; the fake package manager is
     # apt-get "installs" git by creating a fake git next to itself.
     _exe(bin_dir / "apt-get", f'echo "apt-get $*" >> "{log}"\n'
          f'[ "$1" = "install" ] && printf "#!/bin/sh\\necho git version 9\\n" > "{bin_dir}/git" && chmod +x "{bin_dir}/git"\nexit 0\n')
@@ -83,6 +84,7 @@ def test_nothing_is_installed_without_a_person_to_ask(box):
 
 
 def test_answering_no_skips_everything(box):
+    import pty
     master, slave = pty.openpty()
     try:
         os.write(master, b"n\nn\n")
@@ -95,6 +97,7 @@ def test_answering_no_skips_everything(box):
 
 
 def test_answering_yes_installs(box):
+    import pty
     master, slave = pty.openpty()
     try:
         os.write(master, b"\n\n\n")                     # Enter = default yes, three questions
