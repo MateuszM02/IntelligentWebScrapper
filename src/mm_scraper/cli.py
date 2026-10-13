@@ -1,0 +1,154 @@
+"""Command line: serve the UI, scrape from the terminal, check the install."""
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import webbrowser
+from pathlib import Path
+
+from . import __version__
+from .config import data_dir, get_settings
+
+
+def _utf8_console() -> None:
+    """Windows consoles default to a legacy code page that chokes on Polish letters / emoji."""
+    os.environ.setdefault("PYTHONUTF8", "1")
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+        except (AttributeError, ValueError):
+            pass
+
+
+def _free_port(preferred: int) -> int:
+    for port in range(preferred, preferred + 30):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if s.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+    raise SystemExit(f"No free port found near {preferred}")
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn  # noqa: PLC0415
+
+    from .server import create_app  # noqa: PLC0415
+
+    port = _free_port(args.port)
+    url = f"http://127.0.0.1:{port}"
+    print(f"MM-Scraper {__version__} running at {url}  (Ctrl+C to stop)")
+    print(f"Data folder: {data_dir()}")
+    if not args.no_browser:
+        threading.Timer(1.2, lambda: webbrowser.open(url)).start()
+    uvicorn.run(create_app(), host="127.0.0.1", port=port, log_level="warning")
+    return 0
+
+
+def cmd_scrape(args: argparse.Namespace) -> int:
+    from .db import Database  # noqa: PLC0415
+    from .export import EXPORTERS  # noqa: PLC0415
+    from .fetch import FetchError, validate_url  # noqa: PLC0415
+    from .pipeline import Pipeline, ScrapeOptions  # noqa: PLC0415
+
+    try:
+        url = validate_url(args.url)
+    except FetchError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    options = ScrapeOptions(
+        url=url,
+        fields=[f.strip() for f in args.fields.split(",") if f.strip()] if args.fields else None,
+        exclude=[f.strip() for f in (args.exclude or "").split(",") if f.strip()],
+        max_pages=args.max_pages,
+        respect_robots=not args.no_robots,
+        force_browser=args.browser,
+        regenerate_schema=args.regenerate,
+    )
+    db = Database()
+    job_id = db.create_job(url, options.to_json())
+    Pipeline(db).run(job_id, options)
+    job = db.get_job(job_id)
+    assert job is not None
+    for entry in job["log"]:
+        print(f"  {entry['msg']}", file=sys.stderr)
+    if job["status"] != "done":
+        print(f"Error: {job['error']}", file=sys.stderr)
+        return 1
+    render, _, ext = EXPORTERS[args.format]
+    out = Path(args.output) if args.output else Path(f"mm-scraper-{job_id}.{ext}")
+    out.write_bytes(render(db.get_items(job_id)))
+    print(f"{job['item_count']} items -> {out}")
+    return 0
+
+
+def cmd_setup(_: argparse.Namespace) -> int:
+    """Download Chromium for the browser tier."""
+    print("Installing Chromium for the browser tier (about 150 MB, once)…")
+    return subprocess.call([sys.executable, "-m", "playwright", "install", "chromium"])
+
+
+def cmd_doctor(_: argparse.Namespace) -> int:
+    from .server import _browser_status  # noqa: PLC0415
+
+    settings = get_settings()
+    problems = 0
+    print(f"MM-Scraper {__version__}  |  Python {sys.version.split()[0]}  |  {sys.platform}")
+    print(f"Data folder: {data_dir()}")
+    claude = shutil.which(settings.claude_bin)
+    if claude:
+        print(f"[ok]   Claude CLI: {claude}")
+    else:
+        problems += 1
+        print("[warn] Claude CLI not found. Install it and run `claude` once to log in.")
+        print("       (Pages with JSON-LD data and sites with a cached schema still work without it.)")
+    browser = _browser_status()
+    print(f"{'[ok]  ' if browser['ok'] else '[warn]'} Browser tier: {browser['detail']}")
+    problems += 0 if browser["ok"] else 1
+    return 0 if problems == 0 else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="mm-scraper", description="Scrape job offers and deals.")
+    parser.add_argument("--version", action="version", version=f"mm-scraper {__version__}")
+    sub = parser.add_subparsers(dest="command")
+
+    serve = sub.add_parser("serve", help="Start the local web UI (default)")
+    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--no-browser", action="store_true", help="Don't open a browser tab")
+    serve.set_defaults(func=cmd_serve)
+
+    scrape = sub.add_parser("scrape", help="Scrape one URL from the terminal")
+    scrape.add_argument("url")
+    scrape.add_argument("--fields", help="Only these fields, comma-separated")
+    scrape.add_argument("--exclude", help="Leave out these fields, comma-separated")
+    scrape.add_argument("--max-pages", type=int, default=5)
+    scrape.add_argument("--format", choices=["csv", "json", "xlsx"], default="csv")
+    scrape.add_argument("-o", "--output", help="Output file (default: mm-scraper-<id>.<ext>)")
+    scrape.add_argument("--browser", action="store_true", help="Always use the headless browser")
+    scrape.add_argument("--no-robots", action="store_true", help="Ignore robots.txt")
+    scrape.add_argument("--regenerate", action="store_true", help="Ask Claude for a fresh schema")
+    scrape.set_defaults(func=cmd_scrape)
+
+    sub.add_parser("setup", help="Download Chromium for the browser tier").set_defaults(func=cmd_setup)
+    sub.add_parser("doctor", help="Check the installation").set_defaults(func=cmd_doctor)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    _utf8_console()
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "func", None):
+        args = parser.parse_args(["serve", *(argv or [])])
+    try:
+        return int(args.func(args) or 0)
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

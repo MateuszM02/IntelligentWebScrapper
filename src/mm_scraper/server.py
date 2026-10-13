@@ -1,0 +1,158 @@
+"""Local web server: JSON API plus the single-page UI. Binds to 127.0.0.1 only."""
+from __future__ import annotations
+
+import shutil
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
+
+from . import __version__, llm
+from .config import get_settings
+from .db import Database
+from .export import EXPORTERS
+from .fetch import FetchError, validate_url
+from .pipeline import Pipeline, ScrapeOptions
+
+STATIC_DIR = Path(__file__).parent / "static"
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+
+
+class JobRequest(BaseModel):
+    url: str = Field(min_length=3, max_length=2000)
+    fields: list[str] | None = None
+    exclude: list[str] = []
+    max_pages: int = Field(default=5, ge=1, le=100)
+    respect_robots: bool = True
+    force_browser: bool = False
+    regenerate_schema: bool = False
+
+
+def _hostname(value: str) -> str:
+    """'localhost:8765' -> 'localhost'; '[::1]:8765' -> '[::1]'."""
+    if value.startswith("["):
+        return value.split("]")[0] + "]"
+    return value.split(":")[0]
+
+
+def _browser_status() -> dict[str, Any]:
+    try:
+        import crawl4ai  # noqa: F401, PLC0415
+    except ImportError:
+        return {"ok": False, "detail": "crawl4ai is not installed"}
+    try:
+        from playwright.sync_api import sync_playwright  # noqa: PLC0415
+
+        with sync_playwright() as p:
+            exe = Path(p.chromium.executable_path)
+            if exe.exists():
+                return {"ok": True, "detail": "Chromium is installed"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": f"Could not check Chromium: {exc}"}
+    return {"ok": False, "detail": "Chromium is missing. Run: mm-scraper setup"}
+
+
+def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> FastAPI:
+    database = db or Database()
+    database.fail_stale_jobs()
+    runner = pipeline or Pipeline(database)
+    pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="scrape")
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):  # type: ignore[no-untyped-def]
+        yield
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    app = FastAPI(
+        title="MM-Scraper", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
+    )
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next):  # type: ignore[no-untyped-def]
+        # Blocks DNS-rebinding and cross-site requests from web pages you visit.
+        host = request.headers.get("host", "")
+        if _hostname(host) not in LOCAL_HOSTS:
+            return JSONResponse({"detail": "Forbidden host"}, status_code=403)
+        origin = request.headers.get("origin")
+        if origin and origin.split("://", 1)[-1] != host:
+            return JSONResponse({"detail": "Forbidden origin"}, status_code=403)
+        return await call_next(request)
+
+    @app.get("/")
+    def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        settings = get_settings()
+        claude = shutil.which(settings.claude_bin)
+        return {
+            "version": __version__,
+            "claude_cli": {
+                "ok": bool(claude),
+                "detail": claude or "Claude CLI not found on PATH (needed once per new site)",
+            },
+            "browser": _browser_status(),
+        }
+
+    @app.post("/api/jobs")
+    def create_job(req: JobRequest) -> dict[str, str]:
+        try:
+            url = validate_url(req.url)
+        except FetchError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        options = ScrapeOptions(
+            url=url,
+            fields=[f.strip() for f in req.fields if f.strip()] if req.fields else None,
+            exclude=[f.strip() for f in req.exclude if f.strip()],
+            max_pages=req.max_pages,
+            respect_robots=req.respect_robots,
+            force_browser=req.force_browser,
+            regenerate_schema=req.regenerate_schema,
+        )
+        job_id = database.create_job(url, options.to_json())
+        pool.submit(runner.run, job_id, options)
+        return {"id": job_id}
+
+    @app.get("/api/jobs")
+    def list_jobs() -> list[dict[str, Any]]:
+        return database.list_jobs()
+
+    @app.get("/api/jobs/{job_id}")
+    def get_job(job_id: str, limit: int = 1000) -> dict[str, Any]:
+        job = database.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Unknown job")
+        job["items"] = database.get_items(job_id, limit=max(1, min(limit, 5000)))
+        return job
+
+    @app.get("/api/jobs/{job_id}/export")
+    def export_job(job_id: str, format: str = "csv") -> Response:
+        if format not in EXPORTERS:
+            raise HTTPException(status_code=400, detail="format must be csv, json or xlsx")
+        if database.get_job(job_id) is None:
+            raise HTTPException(status_code=404, detail="Unknown job")
+        render, mime, ext = EXPORTERS[format]
+        body = render(database.get_items(job_id))
+        return Response(
+            body,
+            media_type=mime,
+            headers={"Content-Disposition": f'attachment; filename="mm-scraper-{job_id}.{ext}"'},
+        )
+
+    @app.get("/api/schemas")
+    def list_schemas() -> list[dict[str, Any]]:
+        return database.list_schemas()
+
+    @app.delete("/api/schemas")
+    def delete_schema(key: str) -> dict[str, bool]:
+        return {"deleted": database.delete_schema(key)}
+
+    return app
+
+
+__all__ = ["create_app", "llm"]

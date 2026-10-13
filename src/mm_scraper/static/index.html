@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MM-Scraper</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1b1f24; --muted: #667085; --line: #e3e6eb;
+    --accent: #2f6df6; --accent-text: #ffffff; --ok: #1a7f4b; --warn: #b54708; --err: #c0302b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151a; --card: #1a1f27; --text: #e8ebf0; --muted: #98a2b3; --line: #2a313c;
+      --accent: #5b8cff; --accent-text: #0b1020; --ok: #4cc38a; --warn: #f0a24b; --err: #ff7a73;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1200px; margin: 0 auto; padding: 20px 16px 60px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin-bottom: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+          padding: 16px; margin-bottom: 16px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  input[type=text], input[type=number] {
+    background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 10px 12px; font: inherit; min-width: 0; }
+  #url { flex: 1 1 320px; }
+  button { background: var(--accent); color: var(--accent-text); border: 0; border-radius: 8px;
+           padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+  button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line);
+                     font-weight: 500; }
+  button:disabled { opacity: .5; cursor: default; }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; color: var(--muted); }
+  .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+          gap: 12px; margin-top: 12px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  .check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 14px; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px;
+          border: 1px solid var(--line); color: var(--muted); }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .err { color: var(--err); }
+  #health { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; font-size: 13px; }
+  #log { font: 12px/1.5 var(--mono); color: var(--muted); max-height: 160px; overflow: auto;
+         white-space: pre-wrap; margin-top: 10px; }
+  .tablewrap { overflow: auto; max-height: 65vh; border: 1px solid var(--line); border-radius: 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line);
+           vertical-align: top; max-width: 360px; overflow-wrap: anywhere; }
+  th { position: sticky; top: 0; background: var(--card); cursor: pointer; white-space: nowrap; }
+  a { color: var(--accent); }
+  .jobs button { width: 100%; text-align: left; margin-bottom: 6px; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  .toolbar .grow { flex: 1 1 200px; }
+  @media (max-width: 600px) { th, td { max-width: 220px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>MM-Scraper</h1>
+  <div class="sub">Paste a page with job offers or products. Runs on this computer only.</div>
+
+  <div id="health"></div>
+
+  <div class="card">
+    <form id="form" class="row">
+      <input id="url" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+             placeholder="https://example.com/jobs" required>
+      <button id="go" type="submit">Scrape</button>
+    </form>
+    <details>
+      <summary>Options</summary>
+      <div class="opts">
+        <div><label for="pages">Max pages</label>
+             <input id="pages" type="number" min="1" max="100" value="5"></div>
+        <div><label for="only">Only these fields (comma-separated, empty = all)</label>
+             <input id="only" type="text" placeholder="title, company, salary, url"></div>
+        <div><label for="skip">Leave out these fields</label>
+             <input id="skip" type="text" placeholder="description"></div>
+        <div>
+          <label class="check"><input id="robots" type="checkbox" checked> Respect robots.txt</label>
+          <label class="check"><input id="browser" type="checkbox"> Always use the browser (JS-heavy sites)</label>
+          <label class="check"><input id="regen" type="checkbox"> Ask Claude for a fresh schema</label>
+        </div>
+      </div>
+    </details>
+    <div id="status"></div>
+    <div id="log" hidden></div>
+  </div>
+
+  <div class="card" id="results" hidden>
+    <div class="toolbar">
+      <strong id="count"></strong>
+      <span id="method" class="pill"></span>
+      <input id="filter" class="grow" type="text" placeholder="Filter rows…">
+      <button class="secondary" data-fmt="csv">CSV</button>
+      <button class="secondary" data-fmt="xlsx">Excel</button>
+      <button class="secondary" data-fmt="json">JSON</button>
+    </div>
+    <div class="tablewrap"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+  </div>
+
+  <div class="card jobs">
+    <strong>Recent scrapes</strong>
+    <div id="jobs" style="margin-top:10px"></div>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let currentJob = null, rows = [], cols = [], sortCol = null, sortAsc = true, poll = null;
+
+function el(tag, props = {}, text) {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) {
+    let msg = r.statusText;
+    try { const j = await r.json(); msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch (_) {}
+    throw new Error(msg);
+  }
+  return r.json();
+}
+
+async function loadHealth() {
+  const box = $('health'); box.replaceChildren();
+  try {
+    const h = await api('/api/health');
+    const add = (label, s) => box.append(el('span', { className: 'pill ' + (s.ok ? 'ok' : 'warn'),
+      title: s.detail }, (s.ok ? '✓ ' : '! ') + label));
+    add('Claude CLI', h.claude_cli);
+    add('Browser tier', h.browser);
+    box.append(el('span', { className: 'pill' }, 'v' + h.version));
+  } catch (e) { box.append(el('span', { className: 'pill err' }, 'Server unreachable')); }
+}
+
+function setStatus(text, cls) {
+  const s = $('status'); s.className = cls || ''; s.textContent = text;
+  s.style.marginTop = text ? '10px' : '0';
+}
+
+function renderLog(job) {
+  const box = $('log');
+  box.hidden = !job.log.length;
+  box.textContent = job.log.map(l => l.msg).join('\n');
+  box.scrollTop = box.scrollHeight;
+}
+
+function isUrl(v) { return typeof v === 'string' && /^https?:\/\//i.test(v) && !/\s/.test(v); }
+
+function renderTable() {
+  const q = $('filter').value.trim().toLowerCase();
+  let view = rows;
+  if (q) view = rows.filter(r => cols.some(c => String(r[c] ?? '').toLowerCase().includes(q)));
+  if (sortCol) {
+    view = [...view].sort((a, b) => {
+      const x = a[sortCol] ?? '', y = b[sortCol] ?? '';
+      const nx = parseFloat(String(x).replace(/[^\d.,-]/g, '').replace(',', '.'));
+      const ny = parseFloat(String(y).replace(/[^\d.,-]/g, '').replace(',', '.'));
+      const cmp = (!isNaN(nx) && !isNaN(ny)) ? nx - ny : String(x).localeCompare(String(y));
+      return sortAsc ? cmp : -cmp;
+    });
+  }
+  const head = el('tr');
+  cols.forEach(c => {
+    const th = el('th', {}, c + (sortCol === c ? (sortAsc ? ' ▲' : ' ▼') : ''));
+    th.onclick = () => { sortAsc = sortCol === c ? !sortAsc : true; sortCol = c; renderTable(); };
+    head.append(th);
+  });
+  $('thead').replaceChildren(head);
+  const frag = document.createDocumentFragment();
+  view.forEach(r => {
+    const tr = el('tr');
+    cols.forEach(c => {
+      const v = r[c] ?? '', td = el('td');
+      if (isUrl(v)) {
+        td.append(el('a', { href: v, target: '_blank', rel: 'noopener noreferrer' }, v.length > 60 ? v.slice(0, 57) + '…' : v));
+      } else td.textContent = String(v);
+      tr.append(td);
+    });
+    frag.append(tr);
+  });
+  $('tbody').replaceChildren(frag);
+  $('count').textContent = view.length === rows.length ? rows.length + ' items' : view.length + ' of ' + rows.length + ' items';
+}
+
+function showJob(job) {
+  currentJob = job.id;
+  renderLog(job);
+  rows = job.items; cols = [];
+  rows.forEach(r => Object.keys(r).forEach(k => { if (!cols.includes(k)) cols.push(k); }));
+  $('results').hidden = rows.length === 0;
+  $('method').textContent = job.method ? 'via ' + job.method : '';
+  if (rows.length) renderTable();
+  if (job.status === 'error') setStatus('Failed: ' + job.error, 'err');
+  else if (job.status === 'done') setStatus('Done: ' + job.item_count + ' items.', 'ok');
+  else setStatus('Working… ' + job.item_count + ' items so far', '');
+}
+
+async function watch(id) {
+  clearInterval(poll);
+  const tick = async () => {
+    try {
+      const job = await api('/api/jobs/' + id);
+      showJob(job);
+      if (job.status === 'done' || job.status === 'error') {
+        clearInterval(poll); $('go').disabled = false; loadJobs();
+      }
+    } catch (e) { clearInterval(poll); $('go').disabled = false; setStatus(e.message, 'err'); }
+  };
+  await tick();
+  poll = setInterval(tick, 1200);
+}
+
+function csv(v) { return v ? v.split(',').map(s => s.trim()).filter(Boolean) : null; }
+
+$('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('go').disabled = true; setStatus('Starting…'); $('results').hidden = true;
+  try {
+    const body = {
+      url: $('url').value.trim(),
+      max_pages: parseInt($('pages').value, 10) || 5,
+      fields: csv($('only').value), exclude: csv($('skip').value) || [],
+      respect_robots: $('robots').checked, force_browser: $('browser').checked,
+      regenerate_schema: $('regen').checked,
+    };
+    const { id } = await api('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    watch(id);
+  } catch (err) { $('go').disabled = false; setStatus(err.message, 'err'); }
+});
+
+document.querySelectorAll('[data-fmt]').forEach(b => b.addEventListener('click', () => {
+  if (currentJob) location.href = '/api/jobs/' + currentJob + '/export?format=' + b.dataset.fmt;
+}));
+$('filter').addEventListener('input', renderTable);
+
+async function loadJobs() {
+  const box = $('jobs'); box.replaceChildren();
+  try {
+    const jobs = await api('/api/jobs');
+    if (!jobs.length) { box.textContent = 'Nothing yet.'; return; }
+    jobs.forEach(j => {
+      const label = `${j.status === 'done' ? '✓' : j.status === 'error' ? '✗' : '…'} ${j.url}  ·  ${j.item_count} items`;
+      const b = el('button', { className: 'secondary', type: 'button' }, label);
+      b.onclick = () => watch(j.id);
+      box.append(b);
+    });
+  } catch (e) { box.textContent = e.message; }
+}
+
+loadHealth(); loadJobs();
+</script>
+</body>
+</html>

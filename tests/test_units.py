@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+import csv
+import io
+import json
+
+import pytest
+
+from mm_scraper import llm
+from mm_scraper.export import to_csv, to_json, to_xlsx
+from mm_scraper.fetch import host_key, looks_like_js_shell, validate_url, FetchError
+from mm_scraper.htmltrim import trim_html
+from mm_scraper.schema import SchemaError, apply_schema, next_page_url, normalize_schema, quality
+from mm_scraper.structured import extract_structured
+
+from conftest import GOOD_SCHEMA, JSONLD_PAGE, listing_html
+
+
+# ---------------------------------------------------------------- structured
+def test_jsonld_jobposting_is_flattened():
+    rows, source = extract_structured(JSONLD_PAGE)
+    assert source == "json-ld"
+    assert len(rows) == 2
+    first = rows[0]
+    assert first["title"] == "Data Engineer"
+    assert first["hiringOrganization.name"] == "ACME"
+    assert first["jobLocation.address.addressLocality"] == "Kraków"
+    assert first["baseSalary.value.minValue"] == 15000
+
+
+def test_thin_itemlist_is_not_trusted():
+    page = (
+        '<script type="application/ld+json">{"@type":"ItemList","itemListElement":['
+        '{"@type":"ListItem","position":1,"url":"https://x.test/1"},'
+        '{"@type":"ListItem","position":2,"url":"https://x.test/2"}]}</script>'
+    )
+    assert extract_structured(page) == ([], "")
+
+
+def test_embedded_next_data_records():
+    items = [
+        {"id": i, "title": f"Offer {i}", "company": "ACME", "salary": 100 + i, "slug": f"o-{i}"}
+        for i in range(5)
+    ]
+    blob = json.dumps({"props": {"pageProps": {"offers": items, "menu": [{"a": 1}, {"a": 2}, {"a": 3}]}}})
+    page = f'<script id="__NEXT_DATA__" type="application/json">{blob}</script>'
+    rows, source = extract_structured(page)
+    assert source == "embedded-json"
+    assert len(rows) == 5 and rows[0]["title"] == "Offer 0"
+
+
+def test_plain_html_has_no_structured_data():
+    assert extract_structured(listing_html("jobs", 1)) == ([], "")
+
+
+# ------------------------------------------------------------------- schema
+def test_apply_schema_resolves_links_and_next_page():
+    html = listing_html("jobs", 1)
+    schema = normalize_schema(GOOD_SCHEMA)
+    rows = apply_schema(html, schema, "http://site.test/jobs")
+    assert len(rows) == 4
+    assert rows[0]["url"] == "http://site.test/jobs/offer-1" or rows[0]["url"].endswith("/offer-1")
+    assert rows[0]["title"] == "Python Developer 1"
+    assert rows[0]["salary"] == "10100 PLN"
+    assert quality(rows, schema)["ok"]
+    assert next_page_url(html, schema, "http://site.test/jobs") == "http://site.test/jobs?page=2"
+    assert next_page_url(listing_html("jobs", 3), schema, "http://site.test/jobs?page=3") is None
+
+
+def test_rel_next_fallback_without_schema_selector():
+    html = '<html><head><link rel="next" href="/p2"></head><body>x</body></html>'
+    assert next_page_url(html, None, "http://s.test/p1") == "http://s.test/p2"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {},
+        {"item_selector": "div", "fields": []},
+        {"item_selector": "div[", "fields": [{"name": "a", "selector": "b"}]},
+        {"item_selector": "div", "fields": [{"name": "a", "selector": "b", "type": "attr"}]},
+        {"item_selector": "div", "fields": [{"name": "!!!", "selector": "b"}]},
+        "not a dict",
+    ],
+)
+def test_normalize_rejects_bad_schemas(bad):
+    with pytest.raises(SchemaError):
+        normalize_schema(bad)
+
+
+def test_quality_detects_empty_extraction():
+    schema = normalize_schema({**GOOD_SCHEMA, "item_selector": "div.nothing"})
+    rows = apply_schema(listing_html("jobs", 1), schema, "http://s.test/")
+    assert rows == [] and not quality(rows, schema)["ok"]
+
+
+# --------------------------------------------------------------------- misc
+def test_trim_collapses_repeats_and_strips_scripts():
+    html = listing_html("jobs", 1, per_page=12).replace("<main>", "<main><script>evil()</script>")
+    out = trim_html(html)
+    assert "evil()" not in out
+    assert out.count('class="job"') == 3
+    assert "more identical siblings omitted" in out
+    assert len(out) < len(html)
+
+
+def test_url_helpers():
+    assert validate_url("example.com/jobs") == "https://example.com/jobs"
+    for bad in ("ftp://x.test", "javascript:alert(1)", "https://"):
+        with pytest.raises(FetchError):
+            validate_url(bad)
+    assert host_key("https://www.Example.com/jobs/123?x=1") == "example.com/jobs"
+    assert host_key("https://shop.test/c12/shoes") == "shop.test/c#"
+    assert looks_like_js_shell("<html><body><div id='root'></div></body></html>")
+    assert not looks_like_js_shell(listing_html("jobs", 1))
+
+
+def test_extract_json_object_tolerates_chatter():
+    reply = 'Sure!\n```json\n{"a": {"b": 1}}\n```\nHope it helps {not json'
+    assert llm.extract_json_object(reply) == {"a": {"b": 1}}
+    with pytest.raises(llm.LLMError):
+        llm.extract_json_object("no json here")
+
+
+# ------------------------------------------------------------------ llm cli
+def test_generate_schema_uses_cli_with_tools_disabled(fake_claude):
+    schema = llm.generate_schema("http://s.test/jobs", listing_html("jobs", 1))
+    assert schema["item_selector"] == "div.job"
+    argv = fake_claude.last_argv
+    assert argv[argv.index("--tools") + 1] == ""          # every tool disabled
+    assert "--no-session-persistence" in argv
+    assert argv[argv.index("--model") + 1] == "sonnet"
+    assert "Python Developer 1" in fake_claude.last_stdin   # page went in via stdin
+    assert "untrusted" in argv[1].lower()                    # injection warning is in the task
+
+
+@pytest.mark.parametrize("mode", ["fail", "garbage"])
+def test_generate_schema_surfaces_cli_problems(fake_claude, mode):
+    fake_claude.set_mode(mode)
+    with pytest.raises(llm.LLMError):
+        llm.generate_schema("http://s.test/jobs", listing_html("jobs", 1))
+
+
+def test_missing_cli_gives_actionable_error(monkeypatch):
+    monkeypatch.setenv("MM_SCRAPER_CLAUDE_BIN", "definitely-not-installed-claude")
+    with pytest.raises(llm.LLMError, match="not found"):
+        llm.generate_schema("http://s.test/jobs", listing_html("jobs", 1))
+
+
+# ------------------------------------------------------------------- export
+ROWS = [{"title": "=HYPERLINK(\"http://evil\")", "n": "-5", "pl": "Wrocław żółć", "x": "-abc"}, {"title": "ok"}]
+
+
+def test_csv_neutralises_formulas_and_keeps_polish():
+    raw = to_csv(ROWS)
+    assert raw.startswith(b"\xef\xbb\xbf")
+    parsed = list(csv.reader(io.StringIO(raw.decode("utf-8-sig"))))
+    assert parsed[0] == ["title", "n", "pl", "x"]
+    assert parsed[1][0].startswith("'=")
+    assert parsed[1][1] == "-5"          # real numbers stay numbers
+    assert parsed[1][2] == "Wrocław żółć"
+    assert parsed[1][3].startswith("'-")
+
+
+def test_xlsx_roundtrip_and_no_formulas():
+    from openpyxl import load_workbook
+
+    wb = load_workbook(io.BytesIO(to_xlsx(ROWS)))
+    ws = wb.active
+    assert [c.value for c in ws[1]] == ["title", "n", "pl", "x"]
+    assert ws["A2"].data_type == "s" and ws["A2"].value.startswith("=")
+    assert ws["C2"].value == "Wrocław żółć"
+
+
+def test_json_export():
+    assert json.loads(to_json(ROWS))[1] == {"title": "ok"}
