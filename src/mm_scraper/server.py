@@ -1,7 +1,10 @@
 """Local web server: JSON API plus the single-page UI. Binds to 127.0.0.1 only."""
 from __future__ import annotations
 
+import re
 import shutil
+import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,21 +15,25 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from . import __version__, llm
-from .config import get_settings
+from .config import get_settings, uploads_dir
 from .db import Database
+from .errors import UserError
 from .export import EXPORTERS
-from .fetch import FetchError, validate_url
 from .pipeline import Pipeline, ScrapeOptions
+from .sources import SUPPORTED_EXT, resolve_source
 
 STATIC_DIR = Path(__file__).parent / "static"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+UPLOAD_KEEP_SECONDS = 7 * 24 * 3600
 
 
 class JobRequest(BaseModel):
-    url: str = Field(min_length=3, max_length=2000)
+    url: str = Field(min_length=1, max_length=2000)      # web address, file path or folder
     fields: list[str] | None = None
     exclude: list[str] = []
     max_pages: int = Field(default=5, ge=1, le=100)
+    max_records: int | None = Field(default=None, ge=1, le=5000)
     respect_robots: bool = True
     force_browser: bool = False
     regenerate_schema: bool = False
@@ -37,6 +44,25 @@ def _hostname(value: str) -> str:
     if value.startswith("["):
         return value.split("]")[0] + "]"
     return value.split(":")[0]
+
+
+def _cleanup_uploads() -> None:
+    cutoff = time.time() - UPLOAD_KEEP_SECONDS
+    for folder in uploads_dir().iterdir():
+        try:
+            if folder.is_dir() and folder.stat().st_mtime < cutoff:
+                shutil.rmtree(folder, ignore_errors=True)
+        except OSError:
+            pass
+
+
+_login_cache: dict[str, Any] = {"at": 0.0, "value": None}
+
+
+def _login_state_cached() -> bool | None:
+    if time.time() - _login_cache["at"] > 60:
+        _login_cache.update(at=time.time(), value=llm.login_state())
+    return _login_cache["value"]
 
 
 def _browser_status() -> dict[str, Any]:
@@ -59,6 +85,7 @@ def _browser_status() -> dict[str, Any]:
 def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> FastAPI:
     database = db or Database()
     database.fail_stale_jobs()
+    _cleanup_uploads()
     runner = pipeline or Pipeline(database)
     pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="scrape")
 
@@ -90,26 +117,31 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
     def health() -> dict[str, Any]:
         settings = get_settings()
         claude = shutil.which(settings.claude_bin)
+        logged_in = _login_state_cached() if claude else None
+        if not claude:
+            detail = "Claude CLI not found on PATH (needed once per new site)"
+        elif logged_in is False:
+            detail = "Claude CLI is installed but not logged in. Run: claude auth login"
+        else:
+            detail = claude
         return {
             "version": __version__,
-            "claude_cli": {
-                "ok": bool(claude),
-                "detail": claude or "Claude CLI not found on PATH (needed once per new site)",
-            },
+            "claude_cli": {"ok": bool(claude) and logged_in is not False, "detail": detail},
             "browser": _browser_status(),
         }
 
     @app.post("/api/jobs")
     def create_job(req: JobRequest) -> dict[str, str]:
         try:
-            url = validate_url(req.url)
-        except FetchError as exc:
+            url = resolve_source(req.url).location
+        except UserError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         options = ScrapeOptions(
             url=url,
             fields=[f.strip() for f in req.fields if f.strip()] if req.fields else None,
             exclude=[f.strip() for f in req.exclude if f.strip()],
             max_pages=req.max_pages,
+            max_records=req.max_records,
             respect_robots=req.respect_robots,
             force_browser=req.force_browser,
             regenerate_schema=req.regenerate_schema,
@@ -117,6 +149,34 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
         job_id = database.create_job(url, options.to_json())
         pool.submit(runner.run, job_id, options)
         return {"id": job_id}
+
+    @app.post("/api/upload")
+    async def upload(request: Request, name: str = "upload") -> dict[str, str]:
+        """Store a file chosen in the browser (raw request body) so it can be scraped."""
+        safe = re.sub(r"[^\w.\- ]+", "_", Path(name).name).strip(" .")[:100] or "upload"
+        if Path(safe).suffix.lower() not in SUPPORTED_EXT:
+            raise HTTPException(
+                status_code=400,
+                detail="Unsupported file type. Supported: " + ", ".join(sorted(SUPPORTED_EXT)),
+            )
+        if int(request.headers.get("content-length") or 0) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="File is larger than 100 MB")
+        folder = uploads_dir() / uuid.uuid4().hex[:12]
+        folder.mkdir(parents=True)
+        dest = folder / safe
+        size = 0
+        with dest.open("wb") as out:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    out.close()
+                    shutil.rmtree(folder, ignore_errors=True)
+                    raise HTTPException(status_code=413, detail="File is larger than 100 MB")
+                out.write(chunk)
+        if size == 0:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise HTTPException(status_code=400, detail="The file is empty")
+        return {"path": str(dest), "name": safe}
 
     @app.get("/api/jobs")
     def list_jobs() -> list[dict[str, Any]]:

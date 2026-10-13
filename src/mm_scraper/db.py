@@ -179,6 +179,10 @@ class Database:
                 [(job_id, start + i, json.dumps(r, ensure_ascii=False)) for i, r in enumerate(rows)],
             )
 
+    def clear_items(self, job_id: str) -> None:
+        with self._tx() as c:
+            c.execute("DELETE FROM items WHERE job_id=?", (job_id,))
+
     def get_items(self, job_id: str, limit: int | None = None) -> list[dict[str, Any]]:
         sql = "SELECT row_json FROM items WHERE job_id=? ORDER BY idx"
         args: tuple[Any, ...] = (job_id,)

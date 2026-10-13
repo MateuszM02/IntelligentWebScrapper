@@ -9,7 +9,13 @@ Desktop first (Windows, macOS, Linux). Android comes later.
 
 ## Install
 
-You need Git. Everything else (uv, Python 3.12, Chromium) is installed for you.
+Everything (uv, Python 3.12, Chromium) is installed for you. At the end the installer also
+offers to install **Git** and the **Claude CLI** if they are missing, and to log in to Claude.
+Answer Enter for yes, `n` for no. Set `MM_SCRAPER_AUTO_INSTALL=1` to install both without asking
+(login is never automatic: it opens your browser).
+
+No Git yet? On the GitHub page of the repository choose *Code → Download ZIP*, unzip it and run
+`install.ps1` (Windows) or `sh install.sh` (macOS / Linux) from the `MM-Scraper` folder.
 
 **Windows** (PowerShell):
 
@@ -27,12 +33,11 @@ sh MyMobileApps/MM-Scraper/install.sh
 
 (The repo is private, so `git clone` asks you to sign in to GitHub the first time.)
 
-Optional but recommended: install the [Claude CLI](https://docs.claude.com/en/docs/claude-code)
-and run `claude` once to log in. It writes the extraction recipe for each new site using your
-subscription (no API tokens). Without it, pages that already contain structured data
-(JSON-LD) and sites you have scraped before still work.
+The [Claude CLI](https://docs.claude.com/en/docs/claude-code) writes the extraction recipe for each
+new site using your subscription (no API tokens). Without it, pages that already contain
+structured data (JSON-LD), JSON files, PDF tables and sites you have scraped before still work.
 
-**Update:** `git pull`, then run the installer again.
+**Update:** `git pull` (or download the ZIP again), then run the installer again.
 
 ## Use
 
@@ -43,15 +48,48 @@ mm-scraper doctor               # checks Claude CLI + browser
 mm-scraper setup                # (re)download Chromium
 ```
 
-In the UI: paste a URL, press **Scrape**. Under *Options* you can set the number of pages,
-keep only certain fields, leave some out, force the browser, or ask Claude for a fresh recipe.
+In the UI: paste a web address, **or the path of a file or folder**, or press **Choose file…**
+(drag and drop works too), then **Scrape**. Under *Options* you can set the number of pages and
+the maximum number of records, keep only certain fields, leave some out, force the browser, or
+ask Claude for a fresh recipe.
 
 Terminal examples:
 
 ```
 mm-scraper scrape https://example.com/jobs --max-pages 10 --format xlsx -o jobs.xlsx
+mm-scraper scrape https://example.com/jobs --max-records 300          # "show more" / endless scroll sites
 mm-scraper scrape https://shop.example/laptops --fields title,price,url --exclude description
+mm-scraper scrape "C:\Users\me\Downloads\offers.html"               # a page saved from the browser
+mm-scraper scrape ~/Documents/price-list.pdf
+mm-scraper scrape ~/Downloads/saved-pages/ --format xlsx -o all.xlsx   # every file in a folder
+mm-scraper scrape localhost:3000/jobs                                  # your own local site
 ```
+
+### Pages, "show more" buttons and endless scroll
+
+Lists come in three shapes and all three are handled:
+
+- **Numbered pages / "Next" links** (`?page=2`, `?pn=2`, `/page/2/`, "Next", "Następna"): the
+  pattern is learned from the page; when the site shows no pagination at all, common
+  parameters (`page`, `pn`, `p`, `pageNumber`, `strona`) are tried. *Max pages* limits this.
+  A page with nothing new ends the crawl.
+- **"Show more" buttons and endless scroll**: when no pages exist, the headless browser clicks the
+  button / scrolls until nothing new appears. Without a *Max records* value it stops at 200
+  records (`MM_SCRAPER_PROGRESSIVE_RECORDS`); with one, it stops there.
+- **Max records** is a hard cap for every kind of site (the result is trimmed to it, and no
+  further pages are fetched). Setting *Max pages* to 1 and leaving *Max records* empty means
+  "just this one page".
+
+### Local files
+
+| You give | What happens |
+|---|---|
+| `.html` / `.htm` | Read like a web page (encoding detected; the original address in `saved from url` is used to reuse the site's recipe). Save the page *after* it fully loaded. |
+| `.mhtml` / `.mht` | Same, from the single-file "Web Archive" format. |
+| `.pdf` | Tables are extracted directly (free). Otherwise the text goes to Claude, which returns the records. Scanned PDFs (images only) are not supported yet: no OCR. |
+| `.json` | The list of records inside is used directly. |
+| `.txt` / `.md` | Claude finds the repeated records in the text. |
+| a folder | Every supported file in it (not sub-folders, up to 200), with a `source_file` column. |
 
 ## How it works
 
@@ -70,8 +108,8 @@ Pages are fetched over plain HTTP first. If the page is an empty JavaScript shel
 blocked), the **headless browser** ([Crawl4AI](https://github.com/unclecode/crawl4ai) +
 Chromium) loads it, scrolls to trigger lazy loading, and the same extraction runs on the result.
 
-Pagination follows the schema's "next page" link (or `rel=next`), up to *Max pages*, with a
-polite delay, stopping when a page has nothing new. Items are de-duplicated by URL.
+Pagination is detected from the page itself (see above), with a polite delay between requests.
+Items are de-duplicated by URL.
 
 If a site changes its layout, the cached recipe stops matching; the app notices and
 asks Claude for a new one automatically.
@@ -89,7 +127,11 @@ SQLite database in your OS app-data folder (`mm-scraper`), or set `MM_SCRAPER_HO
 | `MM_SCRAPER_CLAUDE_BIN` | `claude` | Path or name of the Claude CLI |
 | `MM_SCRAPER_DELAY` | `1.5` | Seconds between page requests |
 | `MM_SCRAPER_HOME` | OS app-data | Where the database lives |
+| `MM_SCRAPER_PROGRESSIVE_RECORDS` | `200` | Record limit for "show more" / scroll sites when you set none |
+| `MM_SCRAPER_SCROLL_PAUSE_MS` | `1200` | Wait after each click / scroll for new items to appear |
 | `MM_SCRAPER_SKIP_BROWSER` | unset | `1` = installer skips the Chromium download |
+| `MM_SCRAPER_AUTO_INSTALL` | unset | `1` = installer installs Git / Claude CLI without asking |
+| `MM_SCRAPER_NO_EXTRAS` | unset | `1` = installer never offers Git / Claude CLI |
 
 ## Safety and limits
 
@@ -100,6 +142,7 @@ SQLite database in your OS app-data folder (`mm-scraper`), or set `MM_SCRAPER_HO
 - `robots.txt` is respected by default (a checkbox turns it off).
 - **Not magic.** Sites behind logins, captchas or serious bot protection (Cloudflare, DataDome)
   may refuse to be scraped; there are no bypass tricks built in. No tool can scrape *any* website.
+- Uploaded files are stored in the app-data folder for 7 days and then removed.
 - Check each site's terms of use. Job listings can contain personal data (GDPR applies to you).
 
 ## Develop
@@ -112,7 +155,8 @@ mm-scraper setup         # once, to also run the real-browser tests
 ```
 
 CI runs the tests on Windows, macOS and Linux (`.github/workflows/mm-scraper.yml`),
-including a real headless-browser test and a smoke test of both installers.
+including real headless-browser tests (show more, endless scroll) and a smoke test of both
+installers that really installs the Claude CLI (and Git on Windows).
 
 ## Roadmap
 

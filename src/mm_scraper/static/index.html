@@ -61,21 +61,25 @@
 <body>
 <main>
   <h1>MM-Scraper</h1>
-  <div class="sub">Paste a page with job offers or products. Runs on this computer only.</div>
+  <div class="sub">Paste a page with job offers or products, or choose a saved page / PDF. Runs on this computer only.</div>
 
   <div id="health"></div>
 
   <div class="card">
     <form id="form" class="row">
       <input id="url" type="text" inputmode="url" autocomplete="off" spellcheck="false"
-             placeholder="https://example.com/jobs" required>
+             placeholder="https://example.com/jobs  or  C:\folder\saved-page.html  or  report.pdf" required>
       <button id="go" type="submit">Scrape</button>
+      <button id="pick" type="button" class="secondary">Choose file…</button>
+      <input id="file" type="file" hidden accept=".html,.htm,.xhtml,.mhtml,.mht,.pdf,.txt,.md,.json">
     </form>
     <details>
       <summary>Options</summary>
       <div class="opts">
-        <div><label for="pages">Max pages</label>
+        <div><label for="pages">Max pages (sites with page links)</label>
              <input id="pages" type="number" min="1" max="100" value="5"></div>
+        <div><label for="records">Max records (empty = auto: pages decide; 200 for "show more" / scroll sites)</label>
+             <input id="records" type="number" min="1" max="5000" placeholder="auto"></div>
         <div><label for="only">Only these fields (comma-separated, empty = all)</label>
              <input id="only" type="text" placeholder="title, company, salary, url"></div>
         <div><label for="skip">Leave out these fields</label>
@@ -220,6 +224,28 @@ async function watch(id) {
   poll = setInterval(tick, 1200);
 }
 
+async function uploadFile(file) {
+  setStatus('Uploading ' + file.name + '…');
+  try {
+    const r = await api('/api/upload?name=' + encodeURIComponent(file.name), {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+    $('url').value = r.path;
+    setStatus('Ready: ' + r.name + '. Press Scrape.', 'ok');
+  } catch (err) { setStatus(err.message, 'err'); }
+}
+$('pick').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', () => {
+  const f = $('file').files[0];
+  if (f) uploadFile(f);
+  $('file').value = '';
+});
+document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const f = e.dataTransfer && e.dataTransfer.files[0];
+  if (f) uploadFile(f);
+});
+
 function csv(v) { return v ? v.split(',').map(s => s.trim()).filter(Boolean) : null; }
 
 $('form').addEventListener('submit', async (e) => {
@@ -229,6 +255,7 @@ $('form').addEventListener('submit', async (e) => {
     const body = {
       url: $('url').value.trim(),
       max_pages: parseInt($('pages').value, 10) || 5,
+      max_records: parseInt($('records').value, 10) || null,
       fields: csv($('only').value), exclude: csv($('skip').value) || [],
       respect_robots: $('robots').checked, force_browser: $('browser').checked,
       regenerate_schema: $('regen').checked,

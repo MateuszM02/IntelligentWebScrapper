@@ -5,12 +5,14 @@ import io
 import json
 
 import pytest
+from lxml import html as lxml_html
 
 from mm_scraper import llm
 from mm_scraper.export import to_csv, to_json, to_xlsx
 from mm_scraper.fetch import host_key, looks_like_js_shell, validate_url, FetchError
 from mm_scraper.htmltrim import trim_html
-from mm_scraper.schema import SchemaError, apply_schema, next_page_url, normalize_schema, quality
+from mm_scraper.pagination import explicit_next
+from mm_scraper.schema import SchemaError, apply_schema, normalize_schema, quality
 from mm_scraper.structured import extract_structured
 
 from conftest import GOOD_SCHEMA, JSONLD_PAGE, listing_html
@@ -63,13 +65,15 @@ def test_apply_schema_resolves_links_and_next_page():
     assert rows[0]["title"] == "Python Developer 1"
     assert rows[0]["salary"] == "10100 PLN"
     assert quality(rows, schema)["ok"]
-    assert next_page_url(html, schema, "http://site.test/jobs") == "http://site.test/jobs?page=2"
-    assert next_page_url(listing_html("jobs", 3), schema, "http://site.test/jobs?page=3") is None
+    nxt = explicit_next(lxml_html.fromstring(html), "http://site.test/jobs", schema)
+    assert nxt == "http://site.test/jobs?page=2"
+    last = lxml_html.fromstring(listing_html("jobs", 3))
+    assert explicit_next(last, "http://site.test/jobs?page=3", schema) is None
 
 
 def test_rel_next_fallback_without_schema_selector():
     html = '<html><head><link rel="next" href="/p2"></head><body>x</body></html>'
-    assert next_page_url(html, None, "http://s.test/p1") == "http://s.test/p2"
+    assert explicit_next(lxml_html.fromstring(html), "http://s.test/p1", None) == "http://s.test/p2"
 
 
 @pytest.mark.parametrize(

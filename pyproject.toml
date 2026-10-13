@@ -17,10 +17,11 @@ dependencies = [
   "cssselect>=1.2",
   "openpyxl>=3.1",
   "platformdirs>=4.0",
+  "pdfplumber>=0.11",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "reportlab>=4.0"]
 
 [project.scripts]
 mm-scraper = "mm_scraper.cli:main"

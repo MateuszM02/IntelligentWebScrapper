@@ -138,3 +138,74 @@ def test_unexpected_crash_never_leaves_job_running(db, site, fake_claude):
 
     job, _ = run(db, f"{site}/jobs", fetcher_factory=lambda t, s: Boom(s))
     assert job["status"] == "error" and "kaboom" in job["error"]
+
+
+# ------------------------------------------------------------------ pagination (HTTP only)
+from conftest import HITS  # noqa: E402
+
+
+def test_numbered_pages_without_any_next_link(db, site, fake_claude):
+    job, items = run(db, f"{site}/numeric", max_pages=10)
+    assert job["status"] == "done"
+    assert [i["title"] for i in items][:2] == ["Python Developer 1", "Python Developer 2"]
+    assert len(items) == 12                                   # all 3 pages, stopped on the empty 4th
+    assert any("numbered pages (pn)" in e["msg"] for e in job["log"])
+
+
+def test_text_next_link_is_followed_and_disabled_one_is_not(db, site, fake_claude):
+    HITS.clear()
+    _, items = run(db, f"{site}/nexttext", max_pages=10)
+    assert len(items) == 12
+    assert "/nexttext?page=4" not in HITS                    # the disabled 'Następna' on page 3
+
+
+def test_structured_data_pages_are_paginated_too(db, site, fake_claude):
+    """JSON-LD pages have no schema; numbered links are the only way forward (the real-world bug)."""
+    job, items = run(db, f"{site}/ldpaged", max_pages=10)
+    assert job["status"] == "done" and job["method"] == "json-ld"
+    assert len(items) == 12 and items[-1]["title"] == "LD Job 12"
+    assert fake_claude.calls == 0
+
+
+def test_page_parameter_is_guessed_when_site_shows_no_pagination(db, site, fake_claude):
+    _, items = run(db, f"{site}/guess", max_pages=10)
+    assert len(items) == 12
+    HITS.clear()
+    _, items = run(db, f"{site}/guessalt", max_pages=10)       # needs ?pn=, 'page' is ignored
+    assert len(items) == 12
+    assert any("guessing ?pn=" in e["msg"] for e in db.get_job(db.list_jobs()[0]["id"])["log"])
+
+
+def test_guessing_stops_quietly_when_there_is_nothing(db, site, fake_claude):
+    job, items = run(db, f"{site}/shell", max_pages=5)         # not a listing at all
+    assert job["status"] == "error"
+    job, items = run(db, f"{site}/ld", max_pages=5)            # 2 records, no pages
+    assert job["status"] == "done" and len(items) == 2
+
+
+def test_max_pages_still_limits_numbered_pages(db, site, fake_claude):
+    job, items = run(db, f"{site}/numeric", max_pages=2)
+    assert len(items) == 8
+    assert any("page limit" in e["msg"] for e in job["log"])
+
+
+def test_max_records_trims_and_stops_early(db, site, fake_claude):
+    HITS.clear()
+    job, items = run(db, f"{site}/numeric", max_pages=10, max_records=6)
+    assert len(items) == 6
+    assert any("record limit (6)" in e["msg"] for e in job["log"])
+    assert "/numeric?pn=3" not in HITS                         # no page fetched past the limit
+
+
+def test_max_records_on_first_page(db, site, fake_claude):
+    _, items = run(db, f"{site}/numeric", max_records=3)
+    assert len(items) == 3
+
+
+def test_no_browser_pass_for_small_single_page_results(db, site, fake_claude):
+    def factory(tier, settings):
+        assert tier != "browser", "a 2-record page must not start the browser"
+        return HttpFetcher(settings)
+
+    job, items = run(db, f"{site}/ld", fetcher_factory=factory)
+    assert job["status"] == "done" and len(items) == 2

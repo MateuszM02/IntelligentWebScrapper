@@ -3,20 +3,130 @@
 #   git clone https://github.com/MateuszM02/MyMobileApps
 #   powershell -ExecutionPolicy Bypass -File MyMobileApps\MM-Scraper\install.ps1
 #
+# No git yet? Download the repository as a ZIP from GitHub, unzip it and run this script.
+#
 # Installs uv (if missing), then MM-Scraper into its own isolated Python environment,
-# then downloads Chromium for JavaScript-heavy sites. Safe to re-run to update
-# (git pull first). Set MM_SCRAPER_SKIP_BROWSER=1 to skip the Chromium download.
+# then downloads Chromium for JavaScript-heavy sites. At the end it offers to install Git and
+# the Claude CLI if they are missing, and to log in to Claude.
+# Safe to re-run to update (git pull first).
+#
+# Environment variables:
+#   MM_SCRAPER_SKIP_BROWSER=1       skip the Chromium download
+#   MM_SCRAPER_AUTO_INSTALL=1       install Git / Claude CLI without asking
+#   MM_SCRAPER_NO_EXTRAS=1          never offer Git / Claude CLI
+#   MM_SCRAPER_GIT_FORCE_DIRECT=1   download the Git installer instead of using winget
+#   MM_SCRAPER_CLAUDE_INSTALL_CMD   replace the official Claude CLI install command
 
 $ErrorActionPreference = "Stop"
-$here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $toolBin = Join-Path $env:USERPROFILE ".local\bin"
 
-if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+function Test-Command($name) { [bool](Get-Command $name -ErrorAction SilentlyContinue) }
+
+# Make tools installed during this run visible without opening a new terminal.
+function Update-SessionPath {
+    $sep = [IO.Path]::PathSeparator
+    $parts = @($toolBin)
+    foreach ($scope in "Machine", "User") {
+        $value = [Environment]::GetEnvironmentVariable("Path", $scope)
+        if ($value) { $parts += $value -split [regex]::Escape($sep) }
+    }
+    $parts += $env:PATH -split [regex]::Escape($sep)
+    $gitDirs = @()
+    if ($env:ProgramFiles) { $gitDirs += (Join-Path $env:ProgramFiles "Git\cmd") }
+    if ($env:LOCALAPPDATA) { $gitDirs += (Join-Path $env:LOCALAPPDATA "Programs\Git\cmd") }
+    foreach ($dir in $gitDirs) { if (Test-Path $dir) { $parts += $dir } }
+    $env:PATH = (($parts | Where-Object { $_ } | Select-Object -Unique) -join $sep)
+}
+
+# Yes/no question (default yes). Never blocks when nobody can answer.
+function Confirm-Step([string]$question) {
+    if ($env:MM_SCRAPER_AUTO_INSTALL -eq "1") { return $true }
+    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) { return $false }
+    $answer = Read-Host "$question [Y/n]"
+    return -not ($answer -match "^\s*n(o)?\s*$")
+}
+
+function Install-Git {
+    if ((Test-Command winget) -and $env:MM_SCRAPER_GIT_FORCE_DIRECT -ne "1") {
+        winget install --id Git.Git -e --source winget --silent --accept-package-agreements --accept-source-agreements
+        if ($LASTEXITCODE -eq 0) { return }
+        Write-Warning "winget could not install Git (exit $LASTEXITCODE); trying the direct download."
+    }
+    $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "64-bit" }
+    $release = Invoke-RestMethod "https://api.github.com/repos/git-for-windows/git/releases/latest" -Headers @{ "User-Agent" = "mm-scraper-installer" }
+    $asset = $release.assets | Where-Object { $_.name -match "^Git-.*-$arch\.exe$" } | Select-Object -First 1
+    if (-not $asset) { throw "No Git installer for this system was found at github.com/git-for-windows/git/releases" }
+    $file = Join-Path ([IO.Path]::GetTempPath()) $asset.name
+    Write-Host "Downloading $($asset.name)..."
+    Invoke-WebRequest $asset.browser_download_url -OutFile $file -UseBasicParsing
+    try {
+        $p = Start-Process $file -ArgumentList "/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES" -Wait -PassThru
+        if ($p.ExitCode -ne 0) { throw "The Git installer exited with code $($p.ExitCode)" }
+    } finally { Remove-Item $file -ErrorAction SilentlyContinue }
+}
+
+function Install-Claude {
+    if ($env:MM_SCRAPER_CLAUDE_INSTALL_CMD) {
+        Invoke-Expression $env:MM_SCRAPER_CLAUDE_INSTALL_CMD
+        return
+    }
+    powershell -ExecutionPolicy Bypass -NoProfile -Command "irm https://claude.ai/install.ps1 | iex"
+    if ($LASTEXITCODE -ne 0) { throw "The Claude CLI installer exited with code $LASTEXITCODE" }
+}
+
+function Test-ClaudeLoggedIn {
+    try { $out = (claude auth status 2>$null) -join "" } catch { return $false }
+    return [bool]($out -match '"loggedIn"\s*:\s*true')
+}
+
+function Invoke-Extras {
+    if ($env:MM_SCRAPER_NO_EXTRAS -eq "1") { return }
+    if (-not (Test-Command git)) {
+        Write-Host ""
+        Write-Host "Git is not installed. It is only needed to download updates of MM-Scraper."
+        if (Confirm-Step "Install Git now?") {
+            try { Install-Git } catch { Write-Warning "Git was not installed: $_" }
+            Update-SessionPath
+            if (Test-Command git) { Write-Host "Git installed." }
+        } else {
+            Write-Host "Skipped. Without Git you can update by downloading the ZIP from GitHub again."
+        }
+    }
+    if (-not (Test-Command claude)) {
+        Write-Host ""
+        Write-Host "The Claude CLI is not installed. MM-Scraper uses it once per new website (it uses your Claude subscription)."
+        if (Confirm-Step "Install the Claude CLI now?") {
+            try { Install-Claude } catch { Write-Warning "Claude CLI install failed: $_ . Try: irm https://claude.ai/install.ps1 | iex" }
+            Update-SessionPath
+            if (Test-Command claude) { Write-Host "Claude CLI installed: $(claude --version 2>$null)" }
+        } else {
+            Write-Host "Skipped. Install later with: irm https://claude.ai/install.ps1 | iex"
+        }
+    }
+    if ((Test-Command claude) -and -not (Test-ClaudeLoggedIn)) {
+        Write-Host ""
+        Write-Host "The Claude CLI is not logged in yet."
+        if ($env:MM_SCRAPER_AUTO_INSTALL -eq "1") {
+            Write-Host "Run 'claude auth login' (it opens your browser) before your first scrape of a new site."
+        } elseif (Confirm-Step "Log in to Claude now? (opens your browser)") {
+            try { claude auth login } catch { Write-Warning "Login did not finish. Run 'claude auth login' later." }
+        } else {
+            Write-Host "Skipped. Run 'claude auth login' (or just 'claude') before your first scrape of a new site."
+        }
+    }
+}
+
+# Lets tests load the functions above without installing anything.
+if ($env:MM_SCRAPER_INSTALL_SOURCE_ONLY -eq "1") { return }
+
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+if (-not (Test-Command uv)) {
     Write-Host "Installing uv (Python package manager)..."
     powershell -ExecutionPolicy ByPass -NoProfile -Command "irm https://astral.sh/uv/install.ps1 | iex"
-    $env:Path = "$toolBin;$env:Path"
+    $env:PATH = "$toolBin;$env:PATH"
 }
-if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+if (-not (Test-Command uv)) {
     throw "uv was installed but is not on PATH yet. Open a new terminal and run this script again."
 }
 
@@ -24,7 +134,7 @@ Write-Host "Installing MM-Scraper..."
 uv tool install --force --python 3.12 "$here"
 if ($LASTEXITCODE -ne 0) { throw "uv tool install failed" }
 uv tool update-shell | Out-Null
-$env:Path = "$toolBin;$env:Path"
+$env:PATH = "$toolBin;$env:PATH"
 
 if ($env:MM_SCRAPER_SKIP_BROWSER -ne "1") {
     mm-scraper setup
@@ -44,11 +154,9 @@ try {
     }
 } catch { Write-Host "(Skipped desktop shortcut: $_)" }
 
+Invoke-Extras
+
 Write-Host ""
 mm-scraper doctor
 Write-Host ""
 Write-Host "Done. Start it with:  mm-scraper   (opens http://127.0.0.1:8765)"
-if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
-    Write-Host "Note: the Claude CLI is not installed. It is needed once per new website."
-    Write-Host "      Install it (npm install -g @anthropic-ai/claude-code), then run 'claude' once to log in."
-}

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
 from cssselect import SelectorSyntaxError
 from lxml import html as lxml_html
@@ -128,27 +128,6 @@ def apply_schema(page_html: str, schema: dict[str, Any], base_url: str) -> list[
         if any(row.values()):
             rows.append(row)
     return rows
-
-
-def next_page_url(page_html: str, schema: dict[str, Any] | None, base_url: str) -> str | None:
-    """Absolute URL of the next results page, or None."""
-    doc = lxml_html.fromstring(page_html)
-    candidates: list[tuple[str, str]] = []
-    if schema and schema.get("next_page"):
-        candidates.append((schema["next_page"]["selector"], schema["next_page"]["attr"]))
-    candidates += [("a[rel~=next]", "href"), ("link[rel~=next]", "href")]
-    for selector, attr in candidates:
-        try:
-            matches = CSSSelector(selector)(doc)
-        except Exception:  # noqa: BLE001 - a bad selector from the cache must not crash a job
-            continue
-        for el in matches:
-            href = (el.get(attr) or "").strip()
-            if href and not href.startswith(("#", "javascript:")):
-                url = urljoin(base_url, href)
-                if urlparse(url).scheme in ("http", "https") and url != base_url:
-                    return url
-    return None
 
 
 def quality(rows: list[dict[str, Any]], schema: dict[str, Any]) -> dict[str, Any]:

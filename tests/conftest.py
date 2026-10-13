@@ -30,15 +30,117 @@ BAD_SCHEMA = {
 }
 
 
+def card_html(category: str, n: int) -> str:
+    return (
+        f'<div class="job"><h2><a href="/{category}/offer-{n}">Python Developer {n}</a></h2>'
+        f'<span class="company">Company {n}</span><span class="loc">Wrocław</span>'
+        f'<span class="salary">{10000 + n * 100} PLN</span></div>'
+    )
+
+
+FILLER = "<p>" + ("Lorem ipsum dolor sit amet. " * 40) + "</p>"
+
+
+def paged_html(category: str, page: int, param: str, nav: str, pages: int = 3, per_page: int = 4) -> str:
+    """A listing whose pagination is only visible as numbered links / a text link / nothing."""
+    count = per_page if page <= pages else 0
+    cards = "".join(card_html(category, (page - 1) * per_page + i + 1) for i in range(count))
+    if nav == "numeric":
+        links = "".join(f'<a href="/{category}?{param}={i}">{i}</a>' for i in range(1, pages + 1))
+        nav_html = f'<nav class="pager">{links}</nav>'
+    elif nav == "text":
+        cls = "nav-link" if page < pages else "nav-link disabled"
+        extra = "" if page < pages else ' aria-disabled="true"'
+        nav_html = f'<a class="{cls}"{extra} href="/{category}?{param}={page + 1}">Następna ›</a>'
+    else:
+        nav_html = ""
+    return (
+        f"<html><head><title>{category} p{page}</title></head><body>{FILLER}"
+        f"<main>{cards}</main>{nav_html}</body></html>"
+    )
+
+
+def ld_paged_html(page: int, pages: int = 3, per_page: int = 4) -> str:
+    """Records only as JSON-LD (like many job boards); pages reachable only via numbered links."""
+    count = per_page if page <= pages else 0
+    jobs = [
+        {
+            "@type": "JobPosting",
+            "title": f"LD Job {(page - 1) * per_page + i + 1}",
+            "hiringOrganization": {"@type": "Organization", "name": "ACME"},
+            "jobLocation": {"@type": "Place", "address": {"addressLocality": "Poznań"}},
+            "url": f"http://example.test/ld/{(page - 1) * per_page + i + 1}",
+        }
+        for i in range(count)
+    ]
+    links = "".join(f'<a href="/ldpaged?pn={i}">{i}</a>' for i in range(1, pages + 1))
+    return (
+        '<html><head><script type="application/ld+json">'
+        + json.dumps({"@context": "https://schema.org", "@graph": jobs})
+        + f"</script></head><body>{FILLER}<nav>{links}</nav></body></html>"
+    )
+
+
+GROW_CSS = "<style>.job{min-height:320px;border:1px solid #ccc}</style>"
+GROW_JS = """<script>
+var shown = __FIRST__, total = __TOTAL__, batch = __BATCH__;
+function card(n) {
+  return '<div class="job"><h2><a href="/__CAT__/offer-' + n + '">Python Developer ' + n + '</a></h2>' +
+         '<span class="company">Company ' + n + '</span><span class="loc">Wrocław</span>' +
+         '<span class="salary">' + (10000 + n * 100) + ' PLN</span></div>';
+}
+function more() {
+  var html = '';
+  for (var i = shown + 1; i <= Math.min(shown + batch, total); i++) html += card(i);
+  shown = Math.min(shown + batch, total);
+  document.getElementById('list').insertAdjacentHTML('beforeend', html);
+  return shown >= total;
+}
+__TRIGGER__
+</script>"""
+
+
+def grow_html(category: str, mode: str, jsonld: bool = False) -> str:
+    """First 4 items are in the HTML; the rest appears via a 'show more' button or on scroll."""
+    first_count, total, batch = (4, 20, 4) if mode == "button" else (10, 30, 5)
+    first = "".join(card_html(category, n) for n in range(1, first_count + 1))
+    if mode == "button":
+        control = '<button id="more">Pokaż więcej</button>'
+        trigger = "document.getElementById('more').addEventListener('click', function () { if (more()) this.style.display = 'none'; });"
+    else:
+        control = '<div id="sentinel" style="height:20px"></div>'
+        trigger = (
+            "new IntersectionObserver(function (e) { if (e[0].isIntersecting && shown < total) more(); })"
+            ".observe(document.getElementById('sentinel'));"
+        )
+    script = (
+        GROW_JS.replace("__CAT__", category).replace("__TRIGGER__", trigger)
+        .replace("__FIRST__", str(first_count)).replace("__TOTAL__", str(total)).replace("__BATCH__", str(batch))
+    )
+    head_extra = ""
+    if jsonld:   # the first batch is also available as JSON-LD (the later ones are not)
+        jobs = [
+            {"@type": "JobPosting", "title": f"Python Developer {n}",
+             "hiringOrganization": {"@type": "Organization", "name": f"Company {n}"},
+             "jobLocation": {"@type": "Place", "address": {"addressLocality": "Wrocław"}},
+             "url": f"http://example.test/{category}/{n}"}
+            for n in range(1, first_count + 1)
+        ]
+        head_extra = (
+            '<script type="application/ld+json">'
+            + json.dumps({"@context": "https://schema.org", "@graph": jobs}) + "</script>"
+        )
+    return (
+        f"<html><head><title>{category}</title>{GROW_CSS}{head_extra}</head><body>{FILLER}"
+        f'<main id="list">{first}</main>{control}{script}</body></html>'
+    )
+
+
 def listing_html(category: str, page: int, pages: int = 3, per_page: int = 4) -> str:
     cards = []
-    for i in range(per_page):
+    for i in range(per_page if page <= pages else 0):
         n = (page - 1) * per_page + i + 1
-        cards.append(
-            f'<div class="job"><h2><a href="/{category}/offer-{n}">Python Developer {n}</a></h2>'
-            f'<span class="company">Company {n}</span><span class="loc">Wrocław</span>'
-            f'<span class="salary">{10000 + n * 100} PLN</span></div>'
-        )
+        cards.append(card_html(category, n))
     nxt = f'<a class="next" href="/{category}?page={page + 1}">Next</a>' if page < pages else ""
     filler = "<p>" + ("Lorem ipsum dolor sit amet. " * 40) + "</p>"
     return (
@@ -75,6 +177,9 @@ SHELL_PAGE = "<html><head><title>app</title></head><body><div id='root'></div><s
 ROBOTS_BLOCKED = "User-agent: *\nDisallow: /private\n"
 
 
+HITS: list[str] = []      # every request path the test site received
+
+
 class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):  # silence
         pass
@@ -88,15 +193,33 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self) -> None:  # noqa: N802
+        HITS.append(self.path)
         parsed = urlparse(self.path)
         path = parsed.path
-        page = int(parse_qs(parsed.query).get("page", ["1"])[0])
+        query = parse_qs(parsed.query)
+        page = int(query.get("page", ["1"])[0])
         if path == "/robots.txt":
             self._send(ROBOTS_BLOCKED, ctype="text/plain")
         elif path.startswith("/private"):
             self._send(listing_html("private", page))
         elif path in ("/jobs", "/remote"):
             self._send(listing_html(path.strip("/"), page))
+        elif path == "/numeric":
+            self._send(paged_html("numeric", int(query.get("pn", ["1"])[0]), "pn", "numeric"))
+        elif path == "/nexttext":
+            self._send(paged_html("nexttext", page, "page", "text"))
+        elif path == "/guess":
+            self._send(paged_html("guess", page, "page", "none"))
+        elif path == "/guessalt":
+            self._send(paged_html("guessalt", int(query.get("pn", ["1"])[0]), "pn", "none"))
+        elif path == "/ldpaged":
+            self._send(ld_paged_html(int(query.get("pn", ["1"])[0])))
+        elif path == "/loadmore":
+            self._send(grow_html("loadmore", "button"))
+        elif path == "/infinite":
+            self._send(grow_html("infinite", "scroll"))
+        elif path == "/ldmore":
+            self._send(grow_html("ldmore", "scroll", jsonld=True))
         elif path == "/ld":
             self._send(JSONLD_PAGE)
         elif path == "/jsapp":
@@ -128,11 +251,15 @@ def fake_claude(tmp_path, monkeypatch):
     mode_file.write_text("good")
     script = tmp_path / "fake_claude.py"
     script.write_text(
-        "import sys, json, pathlib\n"
-        f"counter = pathlib.Path({str(counter)!r}); mode = pathlib.Path({str(mode_file)!r}).read_text().strip()\n"
+        "import sys, json, pathlib, re\n"
+        f"mode = pathlib.Path({str(mode_file)!r}).read_text().strip()\n"
+        "if sys.argv[1:3] == ['auth', 'status']:\n"
+        "    print(json.dumps({'loggedIn': mode != 'loggedout'})); sys.exit(0)\n"
+        f"counter = pathlib.Path({str(counter)!r})\n"
         "n = int(counter.read_text() or 0) + 1 if counter.exists() else 1\n"
         "counter.write_text(str(n))\n"
-        f"pathlib.Path({str(stdin_dump)!r}).write_text(sys.stdin.read(), encoding='utf-8')\n"
+        "data = sys.stdin.read()\n"
+        f"pathlib.Path({str(stdin_dump)!r}).write_text(data, encoding='utf-8')\n"
         f"pathlib.Path({str(argv_dump)!r}).write_text(json.dumps(sys.argv[1:]), encoding='utf-8')\n"
         f"good = json.loads({json.dumps(json.dumps(GOOD_SCHEMA))})\n"
         f"bad = json.loads({json.dumps(json.dumps(BAD_SCHEMA))})\n"
@@ -140,6 +267,13 @@ def fake_claude(tmp_path, monkeypatch):
         "    sys.stderr.write('not logged in'); sys.exit(1)\n"
         "if mode == 'garbage':\n"
         "    print('I cannot help with that.'); sys.exit(0)\n"
+        "if 'JSON array' in data:\n"
+        "    if mode == 'empty':\n"
+        "        print('[]'); sys.exit(0)\n"
+        "    m = re.search(r'part (\\d+) of (\\d+)', data)\n"
+        "    part = int(m.group(1)) if m else 1\n"
+        "    recs = [{'title': 'Record %d-%d' % (part, i), 'company': 'ACME', 'salary': str(10000 + i)} for i in (1, 2, 3)]\n"
+        "    print('Sure:\\n' + json.dumps(recs)); sys.exit(0)\n"
         "if mode == 'bad_then_good' and n == 1:\n"
         "    print(json.dumps(bad)); sys.exit(0)\n"
         "if mode == 'bad':\n"

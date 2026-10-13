@@ -51,12 +51,13 @@ def cmd_serve(args: argparse.Namespace) -> int:
 def cmd_scrape(args: argparse.Namespace) -> int:
     from .db import Database  # noqa: PLC0415
     from .export import EXPORTERS  # noqa: PLC0415
-    from .fetch import FetchError, validate_url  # noqa: PLC0415
+    from .errors import UserError  # noqa: PLC0415
     from .pipeline import Pipeline, ScrapeOptions  # noqa: PLC0415
+    from .sources import resolve_source  # noqa: PLC0415
 
     try:
-        url = validate_url(args.url)
-    except FetchError as exc:
+        url = resolve_source(args.url).location
+    except UserError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     options = ScrapeOptions(
@@ -64,6 +65,7 @@ def cmd_scrape(args: argparse.Namespace) -> int:
         fields=[f.strip() for f in args.fields.split(",") if f.strip()] if args.fields else None,
         exclude=[f.strip() for f in (args.exclude or "").split(",") if f.strip()],
         max_pages=args.max_pages,
+        max_records=args.max_records,
         respect_robots=not args.no_robots,
         force_browser=args.browser,
         regenerate_schema=args.regenerate,
@@ -100,7 +102,14 @@ def cmd_doctor(_: argparse.Namespace) -> int:
     print(f"Data folder: {data_dir()}")
     claude = shutil.which(settings.claude_bin)
     if claude:
-        print(f"[ok]   Claude CLI: {claude}")
+        from . import llm  # noqa: PLC0415
+
+        state = llm.login_state(settings)
+        if state is False:
+            problems += 1
+            print(f"[warn] Claude CLI: {claude} (not logged in: run `claude auth login`)")
+        else:
+            print(f"[ok]   Claude CLI: {claude}" + ("" if state else " (login state unknown)"))
     else:
         problems += 1
         print("[warn] Claude CLI not found. Install it and run `claude` once to log in.")
@@ -121,11 +130,15 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--no-browser", action="store_true", help="Don't open a browser tab")
     serve.set_defaults(func=cmd_serve)
 
-    scrape = sub.add_parser("scrape", help="Scrape one URL from the terminal")
-    scrape.add_argument("url")
+    scrape = sub.add_parser("scrape", help="Scrape a URL, file or folder from the terminal")
+    scrape.add_argument("url", help="web address, or the path of an HTML/PDF/text/JSON file or folder")
     scrape.add_argument("--fields", help="Only these fields, comma-separated")
     scrape.add_argument("--exclude", help="Leave out these fields, comma-separated")
-    scrape.add_argument("--max-pages", type=int, default=5)
+    scrape.add_argument("--max-pages", type=int, default=5, help="Page limit for sites with pages")
+    scrape.add_argument(
+        "--max-records", type=int, default=None,
+        help="Stop after this many records (default: pages decide; 200 for 'show more'/scroll sites)",
+    )
     scrape.add_argument("--format", choices=["csv", "json", "xlsx"], default="csv")
     scrape.add_argument("-o", "--output", help="Output file (default: mm-scraper-<id>.<ext>)")
     scrape.add_argument("--browser", action="store_true", help="Always use the headless browser")

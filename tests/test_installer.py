@@ -1,0 +1,178 @@
+"""The optional 'install Git / Claude CLI' step of install.sh, with fake package managers."""
+from __future__ import annotations
+
+import os
+import pty
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="install.sh is for macOS/Linux")
+
+SCRIPT = Path(__file__).resolve().parent.parent / "install.sh"
+
+
+def _exe(path: Path, body: str) -> None:
+    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+
+@pytest.fixture
+def box(tmp_path):
+    """A PATH that holds only fake tools, so 'git' and 'claude' are missing until installed."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("sh", "bash", "id", "uname", "dirname", "cat", "grep", "chmod", "touch", "mkdir"):
+        found = shutil.which(name)
+        if found:
+            (bin_dir / name).symlink_to(found)
+    log = tmp_path / "calls.log"
+    # apt-get "installs" git by creating a fake git next to itself.
+    _exe(bin_dir / "apt-get", f'echo "apt-get $*" >> "{log}"\n'
+         f'[ "$1" = "install" ] && printf "#!/bin/sh\\necho git version 9\\n" > "{bin_dir}/git" && chmod +x "{bin_dir}/git"\nexit 0\n')
+    # curl prints an install script for the Claude CLI (what 'curl ... | bash' would run).
+    claude_body = (
+        f'echo "claude $*" >> "{log}"\n'
+        'case "$1" in\n'
+        '  --version) echo "9.9.9 (Claude Code)";;\n'
+        f'  auth) if [ "$2" = "status" ]; then if [ -f "{tmp_path}/logged_in" ]; then echo \'{{"loggedIn": true}}\'; else echo \'{{"loggedIn": false}}\'; fi;\n'
+        f'        elif [ "$2" = "login" ]; then touch "{tmp_path}/logged_in"; fi;;\n'
+        'esac\n'
+    )
+    installer = (
+        f'echo "claude-installer" >> "{log}"\n'
+        f"cat > \"{bin_dir}/claude\" <<'EOS'\n#!/bin/sh\n{claude_body}EOS\n"
+        f'chmod +x "{bin_dir}/claude"\n'
+    )
+    _exe(bin_dir / "curl", f'echo "curl $*" >> "{log}"\ncat <<\'EOF\'\n{installer}EOF\n')
+    return {"bin": bin_dir, "log": log, "home": tmp_path / "home"}
+
+
+def run_extras(box, *, env_extra=None, stdin=subprocess.DEVNULL, session=True):
+    (box["home"]).mkdir(exist_ok=True)
+    env = {"PATH": str(box["bin"]), "HOME": str(box["home"]), "MM_SCRAPER_INSTALL_SOURCE_ONLY": "1"}
+    env.update(env_extra or {})
+    proc = subprocess.run(
+        [str(box["bin"] / "sh"), "-c", f'. "{SCRIPT}"; offer_extras'],
+        env=env, stdin=stdin, capture_output=True, text=True, timeout=60, start_new_session=session,
+    )
+    calls = box["log"].read_text(encoding="utf-8").splitlines() if box["log"].exists() else []
+    return proc, calls
+
+
+def test_auto_install_adds_git_and_claude_but_never_starts_login(box):
+    proc, calls = run_extras(box, env_extra={"MM_SCRAPER_AUTO_INSTALL": "1"})
+    assert proc.returncode == 0, proc.stderr
+    assert "apt-get install -y git" in calls
+    assert any(c.startswith("curl") and "claude.ai/install.sh" in c for c in calls)
+    assert "claude-installer" in calls
+    assert "claude auth login" not in calls          # opens a browser: only ever started by a person
+    assert "claude auth login" in proc.stdout
+    assert "Git installed" in proc.stdout and "Claude CLI installed" in proc.stdout
+
+
+def test_nothing_is_installed_without_a_person_to_ask(box):
+    proc, calls = run_extras(box)                       # no tty, no AUTO flag
+    assert proc.returncode == 0
+    assert calls == []
+    assert "Skipped" in proc.stdout
+
+
+def test_answering_no_skips_everything(box):
+    master, slave = pty.openpty()
+    try:
+        os.write(master, b"n\nn\n")
+        proc, calls = run_extras(box, stdin=slave)
+    finally:
+        os.close(master)
+        os.close(slave)
+    assert proc.returncode == 0, proc.stderr
+    assert calls == []
+
+
+def test_answering_yes_installs(box):
+    master, slave = pty.openpty()
+    try:
+        os.write(master, b"\n\n\n")                     # Enter = default yes, three questions
+        proc, calls = run_extras(box, stdin=slave)
+    finally:
+        os.close(master)
+        os.close(slave)
+    assert proc.returncode == 0, proc.stderr
+    assert "claude-installer" in calls and "claude auth login" in calls
+
+
+def test_installed_tools_are_left_alone(box):
+    _exe(box["bin"] / "git", "echo git version 9\n")
+    _exe(box["bin"] / "claude", f'echo "claude $*" >> "{box["log"]}"\n'
+         'case "$2" in status) echo \'{"loggedIn": true}\';; esac\n')
+    proc, calls = run_extras(box, env_extra={"MM_SCRAPER_AUTO_INSTALL": "1"})
+    assert proc.returncode == 0
+    assert not any("apt-get" in c or c.startswith("curl") or "login" in c for c in calls)
+
+
+def test_custom_claude_install_command(box):
+    marker = box["log"].parent / "custom_ran"
+    proc, _ = run_extras(box, env_extra={
+        "MM_SCRAPER_AUTO_INSTALL": "1", "MM_SCRAPER_NO_EXTRAS": "0",
+        "MM_SCRAPER_CLAUDE_INSTALL_CMD": f'touch "{marker}"',
+    })
+    assert marker.exists()
+
+
+def test_failed_installs_do_not_abort(box):
+    _exe(box["bin"] / "apt-get", "exit 1\n")
+    _exe(box["bin"] / "curl", "exit 22\n")
+    proc, _ = run_extras(box, env_extra={"MM_SCRAPER_AUTO_INSTALL": "1"})
+    assert proc.returncode == 0
+    assert "failed" in proc.stderr.lower() or "not installed" in proc.stderr.lower()
+
+
+def test_no_extras_flag(box):
+    proc, calls = run_extras(box, env_extra={"MM_SCRAPER_AUTO_INSTALL": "1", "MM_SCRAPER_NO_EXTRAS": "1"})
+    assert calls == [] and proc.stdout == ""
+
+
+# ------------------------------------------------------------------ install.ps1 (run with PowerShell Core when present)
+PS1 = SCRIPT.with_name("install.ps1")
+PWSH = shutil.which("pwsh")
+
+
+@pytest.mark.skipif(PWSH is None, reason="PowerShell (pwsh) is not installed")
+def test_powershell_script_parses():
+    cmd = ('$e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile('
+           f"'{PS1}',[ref]$null,[ref]$e); if($e){{$e|%{{$_.ToString()}}; exit 1}}")
+    proc = subprocess.run([PWSH, "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+@pytest.mark.skipif(PWSH is None or os.name == "nt", reason="needs pwsh on macOS/Linux")
+def test_powershell_extras_install_claude_and_stay_quiet_without_a_person(box):
+    tools = box["log"].parent / "tools"
+    tools.mkdir()
+    for name in ("sh", "cp", "touch", "cat", "uname"):
+        found = shutil.which(name)
+        if found:
+            (tools / name).symlink_to(found)
+    fake = box["log"].parent / "claude_src"
+    fake.write_text('#!/bin/sh\n[ "$1" = "--version" ] && echo 9.9\ncase "$2" in status) echo \'{"loggedIn": false}\';; esac\nexit 0\n')
+    fake.chmod(0o755)
+    base = {"HOME": str(box["home"]), "USERPROFILE": str(box["home"]), "PATH": str(tools),
+            "MM_SCRAPER_INSTALL_SOURCE_ONLY": "1", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1"}
+    box["home"].mkdir(exist_ok=True)
+    # Nobody to ask: nothing is installed.
+    quiet = subprocess.run([PWSH, "-NoProfile", "-Command", f". '{PS1}'; Invoke-Extras"], env=base,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    assert "Skipped" in quiet.stdout and not (box["bin"] / "claude").exists()
+    # Automatic mode with a custom install command (no Git: the sandbox cannot download it).
+    auto = dict(base, MM_SCRAPER_AUTO_INSTALL="1", MM_SCRAPER_NO_GIT_TEST="1",
+                MM_SCRAPER_CLAUDE_INSTALL_CMD=f"cp '{fake}' '{box['bin']}/claude'")
+    cmd = f". '{PS1}'; $env:PATH = '{box['bin']}:' + $env:PATH; function Test-Command($n) {{ if ($n -eq 'git') {{ $true }} else {{ [bool](Get-Command $n -ErrorAction SilentlyContinue) }} }}; Invoke-Extras"
+    done = subprocess.run([PWSH, "-NoProfile", "-Command", cmd], env=auto, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=120)
+    assert "Claude CLI installed" in done.stdout, done.stdout + done.stderr
+    assert "claude auth login" in done.stdout

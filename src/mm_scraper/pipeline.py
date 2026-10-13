@@ -4,16 +4,24 @@
 2. Reuse a cached CSS schema for this site -> no LLM.
 3. Otherwise ask Claude once for a schema, validate it, cache it.
 Plain HTTP is tried first; the headless browser is used when the page is a JS shell.
+
+More items: follow "next page" links / numbered pages / URL parameters (up to max_pages), or, when
+the site has no pages, click "show more" and scroll in the browser (up to max_records).
+
+Local sources (saved HTML / MHTML, PDF, text, JSON, folders) skip fetching and pagination.
 """
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 from . import llm
 from .config import Settings, get_settings
 from .db import Database
+from .errors import UserError
 from .fetch import (
     BrowserFetcher,
     BrowserUnavailable,
@@ -21,30 +29,46 @@ from .fetch import (
     Fetcher,
     HttpFetcher,
     Page,
+    Progressive,
     host_key,
     looks_like_js_shell,
     robots_allows,
-    validate_url,
 )
-from .schema import SchemaError, apply_schema, next_page_url, quality
+from .localfiles import (
+    MAX_CHUNKS,
+    chunk_pages,
+    decode_text,
+    load_html,
+    load_mhtml,
+    read_pdf,
+    rows_from_json_file,
+    tables_to_rows,
+)
+from .pagination import Paginator, has_load_more
+from .schema import SchemaError, apply_schema, quality
+from .sources import HTML_EXT, MHTML_EXT, SUPPORTED_EXT, TEXT_EXT, Source, list_dir_files, resolve_source
 from .structured import extract_structured
 
 SchemaGenerator = Callable[[str, str, "str | None"], dict[str, Any]]
 FetcherFactory = Callable[[str, Settings], Fetcher]
 
 URL_FIELDS = ("url", "link", "apply_url", "href")
+# A page without page links that already lists this many items probably has more behind
+# "show more" / scrolling; smaller results are taken as complete.
+MIN_LIST_FOR_SCROLL = 8
 
 
-class ScrapeError(RuntimeError):
+class ScrapeError(UserError):
     """A user-facing failure (shown in the UI)."""
 
 
 @dataclass
 class ScrapeOptions:
-    url: str
-    fields: list[str] | None = None        # include only these (None = all fields)
+    url: str                                # web address, file path, file:// URL or folder
+    fields: list[str] | None = None         # include only these (None = all fields)
     exclude: list[str] = field(default_factory=list)
-    max_pages: int = 5
+    max_pages: int = 5                      # limit when the site has numbered / next pages
+    max_records: int | None = None          # None = auto: pages decide; 200 when there are no pages
     respect_robots: bool = True
     force_browser: bool = False
     regenerate_schema: bool = False
@@ -72,11 +96,54 @@ def row_key(row: dict[str, Any]) -> str:
     return repr(sorted((k, str(v)) for k, v in row.items()))
 
 
+class Collector:
+    """Stores rows for a job: de-duplicates, applies field filters, enforces the record limit."""
+
+    def __init__(self, db: Database, job_id: str, opts: ScrapeOptions) -> None:
+        self.db, self.job_id, self.opts = db, job_id, opts
+        self.limit: int | None = opts.max_records
+        self.seen: set[str] = set()
+        self.total = 0
+
+    @property
+    def full(self) -> bool:
+        return self.limit is not None and self.total >= self.limit
+
+    def add(self, rows: list[dict[str, Any]], extra: dict[str, Any] | None = None) -> int:
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            if self.full:
+                break
+            merged = {**extra, **row} if extra else row
+            key = row_key(merged)
+            if key in self.seen:
+                continue
+            self.seen.add(key)
+            out.append(filter_fields(merged, self.opts.fields, self.opts.exclude))
+            self.total += 1
+        if out:
+            self.db.add_items(self.job_id, out)
+        return len(out)
+
+    def replace(self, rows: list[dict[str, Any]]) -> int:
+        self.db.clear_items(self.job_id)
+        self.seen.clear()
+        self.total = 0
+        return self.add(rows)
+
+
 @dataclass
 class _Extraction:
     rows: list[dict[str, Any]]
     method: str                      # json-ld | embedded-json | schema | schema-new
     schema: dict[str, Any] | None = None
+
+
+def _local_key(original_url: str | None, path: Path) -> str:
+    """Schema-cache key for a saved page: the site it came from, else its file-name pattern."""
+    if original_url and original_url.startswith(("http://", "https://")):
+        return host_key(original_url)
+    return "local/" + re.sub(r"\d+", "#", path.stem.lower())
 
 
 class Pipeline:
@@ -106,7 +173,7 @@ class Pipeline:
             count, method = self._scrape(job_id, options, fetchers, log)
             self.db.update_job(job_id, status="done", method=method, finished_at=time.time())
             log(f"Done: {count} items ({method}).")
-        except (ScrapeError, FetchError, llm.LLMError, SchemaError) as exc:
+        except (UserError, FetchError, llm.LLMError, SchemaError) as exc:
             log(f"Failed: {exc}")
             self.db.update_job(job_id, status="error", error=str(exc), finished_at=time.time())
         except Exception as exc:  # noqa: BLE001 - never leave a job stuck on 'running'
@@ -131,7 +198,23 @@ class Pipeline:
         fetchers: dict[str, Fetcher],
         log: Callable[[str], None],
     ) -> tuple[int, str]:
-        url = validate_url(opts.url)
+        source = resolve_source(opts.url)
+        collector = Collector(self.db, job_id, opts)
+        if source.kind == "web":
+            method = self._scrape_web(opts, source.location, fetchers, log, collector)
+        else:
+            method = self._scrape_local(opts, source, log, collector)
+        return collector.total, method
+
+    # ------------------------------------------------------------------ web
+    def _scrape_web(
+        self,
+        opts: ScrapeOptions,
+        url: str,
+        fetchers: dict[str, Fetcher],
+        log: Callable[[str], None],
+        collector: Collector,
+    ) -> str:
         max_pages = max(1, min(opts.max_pages, self.settings.max_pages_cap))
         if opts.respect_robots and not robots_allows(url, self.settings):
             raise ScrapeError(
@@ -174,57 +257,129 @@ class Pipeline:
             raise ScrapeError("Could not extract any items from this page." + hint)
 
         log(f"Page 1: {len(extraction.rows)} items via {extraction.method}.")
-        total = self._store(job_id, extraction.rows, opts)
-        seen = {row_key(r) for r in extraction.rows}
+        collector.add(extraction.rows)
+        self._remember_schema(key, extraction)
+        method = extraction.method
+        if collector.full:
+            log(f"Reached the record limit ({collector.limit}).")
+            return method
+
+        # ---- more pages: next links, numbered pages, URL parameters
+        fetcher = self._fetcher(used_tier, fetchers)
+        paginator = Paginator(extraction.schema)
+        current, visited, pages = first_page, {first_page.url}, 1
+        while pages < max_pages and not collector.full:
+            candidates, authoritative = paginator.candidates(current.html, current.url)
+            candidates = [c for c in candidates if c.url not in visited]
+            if not candidates:
+                break
+            moved = False
+            for cand in candidates:
+                visited.add(cand.url)
+                self._sleep(self.settings.delay_s)
+                try:
+                    log(f"Fetching page {pages + 1} ({cand.how})…")
+                    page = fetcher.fetch(cand.url)
+                except FetchError as exc:
+                    log(f"Page {pages + 1}: {exc}")
+                    if authoritative:
+                        break
+                    continue
+                added = collector.add(self._rows_for(page, extraction))
+                if added == 0:
+                    log(f"Page {pages + 1}: no new items.")
+                    if authoritative:
+                        break
+                    continue
+                paginator.learn(cand)
+                paginator.give_up_guessing()      # blind guesses only ever on page 1
+                current, pages, moved = page, pages + 1, True
+                log(f"Page {pages}: {added} new items.")
+                break
+            if not moved:
+                paginator.give_up_guessing()
+                break
+        if collector.full:
+            log(f"Reached the record limit ({collector.limit}).")
+        elif pages >= max_pages and pages > 1:
+            log(f"Stopped at the page limit ({max_pages}).")
+
+        # ---- no pages at all: "show more" button / infinite scroll
+        only_first_page_wanted = max_pages == 1 and opts.max_records is None
+        may_have_more = bool(opts.max_records) or collector.total >= MIN_LIST_FOR_SCROLL or has_load_more(first_page.html)
+        if pages == 1 and not collector.full and not only_first_page_wanted and may_have_more:
+            more = self._load_more(opts, key, first_page, extraction, fetchers, log, collector)
+            if more:
+                method = f"{more}+scroll"
+        return method
+
+    def _load_more(
+        self,
+        opts: ScrapeOptions,
+        key: str,
+        first_page: Page,
+        extraction: _Extraction,
+        fetchers: dict[str, Fetcher],
+        log: Callable[[str], None],
+        collector: Collector,
+    ) -> str | None:
+        """Re-open page 1 in the browser, click 'show more' / scroll, and re-extract."""
+        target = opts.max_records or self.settings.progressive_records
+        log("No further pages found; checking for a 'show more' button or infinite scroll…")
+        try:
+            browser = self._fetcher("browser", fetchers)
+        except BrowserUnavailable as exc:
+            log(
+                f"Skipped: {exc} If this site loads more items with a 'show more' button or by "
+                "scrolling, the browser tier is needed."
+            )
+            return None
+        load = getattr(browser, "fetch_progressive", None)
+        if load is None:
+            return None
+        item_selector = (extraction.schema or {}).get("item_selector")
+        progressive = Progressive(
+            item_selector=item_selector, target=target, pause_ms=self.settings.scroll_pause_ms
+        )
+        self._sleep(self.settings.delay_s)
+        try:
+            page = load(first_page.url, progressive)
+        except FetchError as exc:
+            log(f"Scrolling failed: {exc}")
+            return None
+
+        if extraction.schema:
+            rows, method, schema = apply_schema(page.html, extraction.schema, page.url), extraction.method, None
+        else:
+            # Structured data in the HTML only covers the first batch: read the grown page instead.
+            grown = self._extract(key, page, opts, True, log, use_structured=False)
+            rows = grown.rows if grown else []
+            method = grown.method if grown else extraction.method
+            schema = grown.schema if grown and grown.method == "schema-new" else None
+        if len(rows) <= collector.total:
+            log("Scrolling / 'show more' did not reveal more items.")
+            return None
+        if collector.limit is None:
+            collector.limit = target
+        collector.replace(rows)
+        if schema:
+            self.db.save_schema(key, schema)
+        log(f"Loaded {collector.total} items by clicking 'show more' / scrolling.")
+        if collector.full:
+            log(f"Reached the record limit ({collector.limit}).")
+        return method
+
+    def _remember_schema(self, key: str, extraction: _Extraction) -> None:
         if extraction.schema and extraction.method == "schema-new":
             self.db.save_schema(key, extraction.schema)
         elif extraction.method == "schema":
             self.db.mark_schema_ok(key)
-
-        # ---- further pages
-        current = first_page
-        fetcher = self._fetcher(used_tier, fetchers)
-        visited = {current.url}
-        for page_no in range(2, max_pages + 1):
-            nxt = next_page_url(current.html, extraction.schema, current.url)
-            if not nxt or nxt in visited:
-                break
-            visited.add(nxt)
-            self._sleep(self.settings.delay_s)
-            try:
-                log(f"Fetching page {page_no}…")
-                current = fetcher.fetch(nxt)
-            except FetchError as exc:
-                log(f"Stopped at page {page_no}: {exc}")
-                break
-            rows = self._rows_for(current, extraction)
-            fresh = [r for r in rows if row_key(r) not in seen]
-            if not fresh:
-                log(f"Page {page_no}: no new items, stopping.")
-                break
-            seen.update(row_key(r) for r in fresh)
-            total += self._store(job_id, fresh, opts)
-            log(f"Page {page_no}: {len(fresh)} new items.")
-        return total, extraction.method
 
     def _rows_for(self, page: Page, extraction: _Extraction) -> list[dict[str, Any]]:
         if extraction.schema:
             return apply_schema(page.html, extraction.schema, page.url)
         rows, _ = extract_structured(page.html)
         return rows
-
-    def _store(self, job_id: str, rows: list[dict[str, Any]], opts: ScrapeOptions) -> int:
-        """Save rows (de-duplicated within the batch) after applying field filters."""
-        out: list[dict[str, Any]] = []
-        local: set[str] = set()
-        for row in rows:
-            k = row_key(row)
-            if k in local:
-                continue
-            local.add(k)
-            out.append(filter_fields(row, opts.fields, opts.exclude))
-        self.db.add_items(job_id, out)
-        return len(out)
 
     def _extract(
         self,
@@ -233,11 +388,13 @@ class Pipeline:
         opts: ScrapeOptions,
         can_generate: bool,
         log: Callable[[str], None],
+        use_structured: bool = True,
     ) -> _Extraction | None:
         # 1) free structured data
-        rows, source = extract_structured(page.html)
-        if rows:
-            return _Extraction(rows=rows, method=source)
+        if use_structured:
+            rows, source = extract_structured(page.html)
+            if rows:
+                return _Extraction(rows=rows, method=source)
 
         # 2) cached schema for this site
         cached = None if opts.regenerate_schema else self.db.get_schema(key)
@@ -271,3 +428,117 @@ class Pipeline:
             )
             log(f"Schema attempt {attempt} was weak: {feedback}")
         return None
+
+    # ---------------------------------------------------------------- local
+    def _scrape_local(
+        self,
+        opts: ScrapeOptions,
+        source: Source,
+        log: Callable[[str], None],
+        collector: Collector,
+    ) -> str:
+        path = Path(source.location)
+        is_dir = source.kind == "dir"
+        files = list_dir_files(path) if is_dir else [path]
+        if not files:
+            raise ScrapeError(
+                f"No supported files in {path} (supported: {', '.join(sorted(SUPPORTED_EXT))})"
+            )
+        method = ""
+        for index, file in enumerate(files, 1):
+            if collector.full:
+                log(f"Reached the record limit ({collector.limit}).")
+                break
+            label = f" ({index}/{len(files)})" if is_dir else ""
+            log(f"Reading {file.name}{label}…")
+            before = collector.total
+            try:
+                used = self._read_local_file(file, opts, collector, log, {"source_file": file.name} if is_dir else None)
+            except (UserError, llm.LLMError, SchemaError) as exc:
+                if not is_dir:
+                    raise
+                log(f"{file.name}: skipped ({exc})")
+                continue
+            method = method or used
+            log(f"{file.name}: {collector.total - before} items ({used}).")
+        if collector.total == 0:
+            raise ScrapeError(f"Nothing could be extracted from {path.name or path}.")
+        return method or "file"
+
+    def _read_local_file(
+        self,
+        path: Path,
+        opts: ScrapeOptions,
+        collector: Collector,
+        log: Callable[[str], None],
+        extra: dict[str, Any] | None,
+    ) -> str:
+        ext = path.suffix.lower()
+        if ext in HTML_EXT or ext in MHTML_EXT:
+            html, original = load_mhtml(path) if ext in MHTML_EXT else load_html(path)
+            page = Page(url=original or path.as_uri(), html=html, status=200, tier="file")
+            shell_msg = (
+                f"{path.name} holds no rendered content (an empty JavaScript page). Save the "
+                "page again after it has fully loaded, or scrape the live URL instead."
+            )
+            try:
+                extraction = self._extract(_local_key(original, path), page, opts, True, log)
+            except llm.LLMError:
+                if looks_like_js_shell(html) or len(html) < 400:
+                    raise ScrapeError(shell_msg) from None
+                raise
+            if extraction is None:
+                if looks_like_js_shell(html):
+                    raise ScrapeError(
+                        f"{path.name} holds no rendered content (an empty JavaScript page). Save the "
+                        "page again after it has fully loaded, or scrape the live URL instead."
+                    )
+                raise ScrapeError(f"Could not extract any items from {path.name}.")
+            self._remember_schema(_local_key(original, path), extraction)
+            collector.add(extraction.rows, extra)
+            return extraction.method
+        if ext == ".pdf":
+            content = read_pdf(path)
+            if not any(p.strip() for p in content.pages):
+                raise ScrapeError(f"{path.name} has no text layer (it looks like a scan). OCR is not supported yet.")
+            rows = tables_to_rows(content.tables)
+            if rows:
+                log(f"Found {len(rows)} table rows in the PDF.")
+                collector.add(rows, extra)
+                return "pdf-table"
+            if content.truncated:
+                log("Only the first pages of this long PDF are read.")
+            return self._records_from_text(content.pages, path.name, collector, log, extra, "pdf-text")
+        if ext in TEXT_EXT:
+            text = decode_text(path.read_bytes())
+            return self._records_from_text([text], path.name, collector, log, extra, "text")
+        if ext == ".json":
+            collector.add(rows_from_json_file(path), extra)
+            return "json"
+        raise ScrapeError(f"Unsupported file type: {path.suffix}")
+
+    def _records_from_text(
+        self,
+        pages: list[str],
+        label: str,
+        collector: Collector,
+        log: Callable[[str], None],
+        extra: dict[str, Any] | None,
+        method: str,
+    ) -> str:
+        chunks = chunk_pages(pages)
+        if not chunks:
+            raise ScrapeError(f"{label} contains no text.")
+        if len(chunks) > MAX_CHUNKS:
+            log(f"{label} is long: reading the first {MAX_CHUNKS} of {len(chunks)} parts.")
+            chunks = chunks[:MAX_CHUNKS]
+        before = collector.total
+        for number, chunk in enumerate(chunks, 1):
+            if collector.full:
+                break
+            log(f"Asking Claude to read part {number}/{len(chunks)} of {label}…")
+            records = llm.extract_records(chunk, label, number, len(chunks), self.settings)
+            collector.add(records, extra)
+        if collector.total == before:
+            raise ScrapeError(f"No repeated records were found in {label}.")
+        return method
