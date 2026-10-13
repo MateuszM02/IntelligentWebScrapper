@@ -41,6 +41,11 @@ Rules:
 """
 
 
+# Passed on the command line. Must stay a single line without shell metacharacters: on Windows
+# the CLI is usually an npm `.cmd` shim, and cmd.exe cuts the command line at the first newline.
+TASK = "Follow the instructions at the start of the input. Reply with only the JSON object."
+
+
 class LLMError(RuntimeError):
     """The Claude CLI is missing, failed, or returned something unusable."""
 
@@ -52,6 +57,8 @@ def claude_path(settings: Settings | None = None) -> str | None:
 
 def run_claude(task: str, stdin_text: str, settings: Settings | None = None) -> str:
     s = settings or get_settings()
+    if "\n" in task or "\r" in task:
+        raise ValueError("task must be a single line; put long text in stdin_text")
     exe = claude_path(s)
     if not exe:
         raise LLMError(
@@ -109,11 +116,11 @@ def generate_schema(
     sample = trim_html(page_html, s.sample_chars)
     if len(sample) < 200:
         raise LLMError("The page has almost no HTML to analyse (empty or blocked response)")
-    parts = [f"PAGE URL: {url}"]
+    parts = [INSTRUCTIONS, f"PAGE URL: {url}"]
     if feedback:
         parts.append(f"YOUR PREVIOUS ATTEMPT FAILED: {feedback}\nFix the selectors.")
     parts.append("HTML:\n" + sample)
-    reply = run_claude(INSTRUCTIONS, "\n\n".join(parts), s)
+    reply = run_claude(TASK, "\n\n".join(parts), s)
     return normalize_schema(extract_json_object(reply))
 
 

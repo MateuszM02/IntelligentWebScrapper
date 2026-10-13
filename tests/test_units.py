@@ -131,7 +131,9 @@ def test_generate_schema_uses_cli_with_tools_disabled(fake_claude):
     assert "--no-session-persistence" in argv
     assert argv[argv.index("--model") + 1] == "sonnet"
     assert "Python Developer 1" in fake_claude.last_stdin   # page went in via stdin
-    assert "untrusted" in argv[1].lower()                    # injection warning is in the task
+    assert "untrusted" in fake_claude.last_stdin.lower()     # injection warning travels with it
+    # cmd.exe (Windows .cmd shims) truncates the command line at a newline: keep args one-line.
+    assert all("\n" not in a and "\r" not in a for a in argv)
 
 
 @pytest.mark.parametrize("mode", ["fail", "garbage"])
@@ -139,6 +141,11 @@ def test_generate_schema_surfaces_cli_problems(fake_claude, mode):
     fake_claude.set_mode(mode)
     with pytest.raises(llm.LLMError):
         llm.generate_schema("http://s.test/jobs", listing_html("jobs", 1))
+
+
+def test_run_claude_rejects_multiline_task(fake_claude):
+    with pytest.raises(ValueError):
+        llm.run_claude("line one\nline two", "stdin")
 
 
 def test_missing_cli_gives_actionable_error(monkeypatch):
