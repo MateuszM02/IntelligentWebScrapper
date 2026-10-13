@@ -83,30 +83,66 @@ def test_nothing_is_installed_without_a_person_to_ask(box):
     assert "Skipped" in proc.stdout
 
 
-def test_answering_no_skips_everything(box):
+def run_with_answers(box, answers):
+    """Run offer_extras on a real terminal and type an answer whenever a '[Y/n]' prompt appears."""
     import pty
+    import select
+    import signal
+    import time
+
+    box["home"].mkdir(exist_ok=True)
     master, slave = pty.openpty()
+    env = {"PATH": str(box["bin"]), "HOME": str(box["home"]), "MM_SCRAPER_INSTALL_SOURCE_ONLY": "1"}
+    proc = subprocess.Popen(
+        [str(box["bin"] / "sh"), "-c", f'. "{SCRIPT}"; offer_extras'],
+        env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True, close_fds=True,
+    )
+    os.close(slave)
+    typed, output, deadline = 0, b"", time.time() + 45
     try:
-        os.write(master, b"n\nn\n")
-        proc, calls = run_extras(box, stdin=slave)
+        while time.time() < deadline:
+            ready, _, _ = select.select([master], [], [], 0.2)
+            if ready:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:                      # the terminal closed: the script is done
+                    break
+                if not chunk:
+                    break
+                output += chunk
+                if output.count(b"[Y/n]") > typed and typed < len(answers):
+                    os.write(master, answers[typed].encode() + b"\n")
+                    typed += 1
+            elif proc.poll() is not None:
+                break
+        proc.wait(timeout=10)
     finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
         os.close(master)
-        os.close(slave)
-    assert proc.returncode == 0, proc.stderr
+    calls = box["log"].read_text(encoding="utf-8").splitlines() if box["log"].exists() else []
+    return proc.returncode, output.decode(errors="replace"), calls, typed
+
+
+def test_answering_no_skips_everything(box):
+    code, out, calls, asked = run_with_answers(box, ["n", "n"])
+    assert code == 0, out
+    assert asked == 2                                   # Git, Claude CLI; no login question without Claude
     assert calls == []
 
 
 def test_answering_yes_installs(box):
-    import pty
-    master, slave = pty.openpty()
-    try:
-        os.write(master, b"\n\n\n")                     # Enter = default yes, three questions
-        proc, calls = run_extras(box, stdin=slave)
-    finally:
-        os.close(master)
-        os.close(slave)
-    assert proc.returncode == 0, proc.stderr
+    code, out, calls, asked = run_with_answers(box, ["", "y", ""])   # Enter = default yes
+    assert code == 0, out
+    assert asked == 3                                   # Git, Claude CLI, login
     assert "claude-installer" in calls and "claude auth login" in calls
+
+
+def test_declining_only_the_login(box):
+    code, out, calls, asked = run_with_answers(box, ["y", "y", "n"])
+    assert code == 0, out
+    assert "claude-installer" in calls and "claude auth login" not in calls
 
 
 def test_installed_tools_are_left_alone(box):
