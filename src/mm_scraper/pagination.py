@@ -30,10 +30,12 @@ LABEL_PAGE_NUMBER = re.compile(r"(?:page|strona|seite|str\.?)\s*(\d+)", re.I)
 GUESS_PARAMS = ("page", "pn", "p", "pageNumber", "strona")
 # Same phrases the browser script looks for (keep in sync with PROGRESSIVE_JS in fetch.py).
 LOAD_MORE = re.compile(
-    r"(show|load|see|view|display)\s+(more|next)|more\s+(jobs|offers|results|items|products|listings)"
-    r"|pokaż\s+(więcej|kolejne|następne)|zobacz\s+(więcej|kolejne)|wczytaj\s+więcej"
-    r"|załaduj\s+(więcej|kolejne)|więcej\s+(ofert|wynik)|mehr\s+(anzeigen|laden)"
-    r"|weitere\s+(laden|anzeigen)|afficher\s+plus|voir\s+plus|cargar\s+más|ver\s+más|mostrar\s+más",
+    r"(show|load|see|view|display)\s+(more|next|all)|more\s+(jobs|offers|results|items|products|listings)"
+    r"|expand(\s+(all|list|results|offers))?\s*$|pokaż\s+(więcej|kolejne|następne|wszystkie)"
+    r"|zobacz\s+(więcej|kolejne|wszystkie)|wyświetl\s+więcej|wczytaj\s+więcej"
+    r"|załaduj\s+(więcej|kolejne)|więcej\s+(ofert|wynik)|rozwiń(\s+(listę|wyniki|więcej|ofert\w*))?\s*$"
+    r"|mehr\s+(anzeigen|laden)|weitere\s+(laden|anzeigen)|afficher\s+plus|voir\s+plus|cargar\s+más"
+    r"|ver\s+más|mostrar\s+más",
     re.I,
 )
 

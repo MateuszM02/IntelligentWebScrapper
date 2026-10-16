@@ -30,6 +30,7 @@ from .fetch import (
     HttpFetcher,
     Page,
     Progressive,
+    read_progressive_info,
     host_key,
     looks_like_js_shell,
     robots_allows,
@@ -324,8 +325,10 @@ class Pipeline:
         collector: Collector,
     ) -> str | None:
         """Re-open page 1 in the browser, click 'show more' / scroll, and re-extract."""
-        target = opts.max_records or self.settings.progressive_records
-        log("No further pages found; checking for a 'show more' button or infinite scroll…")
+        target = opts.max_records or 0
+        auto = self.settings.progressive_records
+        max_pages = max(1, min(opts.max_pages, self.settings.max_pages_cap))
+        log("No further pages found; checking for a 'show more' button, a button pager or infinite scroll…")
         try:
             browser = self._fetcher("browser", fetchers)
         except BrowserUnavailable as exc:
@@ -339,7 +342,8 @@ class Pipeline:
             return None
         item_selector = (extraction.schema or {}).get("item_selector")
         progressive = Progressive(
-            item_selector=item_selector, target=target, pause_ms=self.settings.scroll_pause_ms
+            item_selector=item_selector, target=target, auto=auto, max_pages=max_pages,
+            pause_ms=self.settings.scroll_pause_ms,
         )
         self._sleep(self.settings.delay_s)
         try:
@@ -356,15 +360,19 @@ class Pipeline:
             rows = grown.rows if grown else []
             method = grown.method if grown else extraction.method
             schema = grown.schema if grown and grown.method == "schema-new" else None
+        info = read_progressive_info(page.html)
         if len(rows) <= collector.total:
-            log("Scrolling / 'show more' did not reveal more items.")
+            log("Scrolling / clicking did not reveal more items.")
             return None
-        if collector.limit is None:
-            collector.limit = target
+        if collector.limit is None and not info.pager:
+            collector.limit = auto          # no pages to count: the record cap is the only limit
         collector.replace(rows)
         if schema:
             self.db.save_schema(key, schema)
-        log(f"Loaded {collector.total} items by clicking 'show more' / scrolling.")
+        if info.pager:
+            log(f"Loaded {collector.total} items by clicking through {info.pages} pages of the pager.")
+        else:
+            log(f"Loaded {collector.total} items by clicking 'show more' / scrolling.")
         if collector.full:
             log(f"Reached the record limit ({collector.limit}).")
         return method

@@ -136,6 +136,124 @@ def grow_html(category: str, mode: str, jsonld: bool = False) -> str:
     )
 
 
+# --- sites that behave like bulldogjob.pl: click-only pager, "Rozwiń" button, virtualised scroll ---------
+CLICK_PAGER_JS = """<script>
+var cat = '__CAT__', page = 1, pages = __PAGES__, per = __PER__, variant = '__VARIANT__';
+function card(n) {
+  return '<div class="job"><h2><a href="/' + cat + '/offer-' + n + '">Python Developer ' + n + '</a></h2>' +
+         '<span class="company">Company ' + n + '</span><span class="loc">Wrocław</span>' +
+         '<span class="salary">' + (10000 + n * 100) + ' PLN</span></div>';
+}
+function shown() {            // 1 2 3 4 5 ... N, like the real site (window slides with the page)
+  var out = [], lo = Math.max(1, Math.min(page - 2, pages - 4)), hi = Math.min(pages, lo + 4);
+  for (var i = lo; i <= hi; i++) out.push(i);
+  return out;
+}
+function renderPager() {
+  var buttons = variant === 'buttons', arrows = variant === 'arrows' || buttons;
+  function arrow(cls, label, off) {
+    var attrs = ' class="' + cls + (off ? ' Mui-disabled' : '') + '"' + (off ? ' aria-disabled="true"' : '') + ' aria-label="' + label + '"';
+    return buttons ? '<li><button' + attrs + '><svg width="8" height="8"></svg></button></li>' : '<li' + attrs + '><svg width="8" height="8"></svg></li>';
+  }
+  function num(i) {
+    var cur = i === page;
+    if (buttons) return '<li><button data-p="' + i + '" aria-label="Go to page ' + i + '"' + (cur ? ' aria-current="true"' : '') + '>' + i + '</button></li>';
+    var label = variant === 'anchors' ? '<a href="/' + cat + '?page=' + i + '">' + i + '</a>' : i;
+    return '<li class="' + (cur ? 'active' : '') + '" data-p="' + i + '">' + label + '</li>';
+  }
+  var html = arrows ? arrow('prev', 'Go to previous page', page === 1) : '';
+  shown().forEach(function (i) { html += num(i); });
+  if (shown()[shown().length - 1] < pages) html += '<li class="gap">…</li>' + num(pages);
+  if (arrows) html += arrow('next', 'Go to next page', page === pages);
+  document.getElementById('pager').innerHTML = html;
+}
+function go(p) {
+  setTimeout(function () {    // the real site fetches its data first
+    page = p; var html = '';
+    for (var i = 1; i <= per; i++) html += card((p - 1) * per + i);
+    document.getElementById('list').innerHTML = html; renderPager();
+  }, 200);
+}
+document.getElementById('pager').addEventListener('click', function (e) {
+  if (variant === 'anchors') e.preventDefault();       // client-side routing: the href is only decoration
+  var t = e.target.closest('[data-p], .next'); if (!t || t.getAttribute('aria-disabled') === 'true') return;
+  if (t.dataset.p) go(parseInt(t.dataset.p, 10));
+  else go(page + 1);
+});
+renderPager();
+</script>"""
+
+
+def click_pager_html(category: str, variant: str, pages: int = 6, per_page: int = 10) -> str:
+    """Page 1 is server-rendered with JSON-LD; the pager has NO hrefs and the server ignores ?page."""
+    first = "".join(card_html(category, n) for n in range(1, per_page + 1))
+    jobs = [
+        {"@type": "JobPosting", "title": f"Python Developer {n}",
+         "hiringOrganization": {"@type": "Organization", "name": f"Company {n}"},
+         "jobLocation": {"@type": "Place", "address": {"addressLocality": "Wrocław"}},
+         "url": f"http://example.test/{category}/offer-{n}"}
+        for n in range(1, per_page + 1)
+    ]
+    ld = '<script type="application/ld+json">' + json.dumps({"@context": "https://schema.org", "@graph": jobs}) + "</script>"
+    script = (CLICK_PAGER_JS.replace("__CAT__", category).replace("__PAGES__", str(pages))
+              .replace("__PER__", str(per_page)).replace("__VARIANT__", variant))
+    return (
+        f"<html><head><title>{category}</title>{GROW_CSS}{ld}</head><body><header><button>Filtry</button>"
+        f"<button>Więcej filtrów</button></header>{FILLER}<main id=\"list\">{first}</main>"
+        f'<ul class="pagination" id="pager"></ul>{script}</body></html>'
+    )
+
+
+def expand_html(category: str, label: str) -> str:
+    """8 offers, then a button (label configurable) that adds 8 more each time, 40 in total."""
+    first = "".join(card_html(category, n) for n in range(1, 9))
+    script = """<script>
+var shown = 8, total = 40;
+document.getElementById('x').addEventListener('click', function () {
+  setTimeout(function () {
+    var html = '';
+    for (var i = shown + 1; i <= Math.min(shown + 8, total); i++)
+      html += '<div class="job"><h2><a href="/__CAT__/offer-' + i + '">Python Developer ' + i + '</a></h2>' +
+              '<span class="company">Company ' + i + '</span><span class="loc">Wrocław</span>' +
+              '<span class="salary">' + (10000 + i * 100) + ' PLN</span></div>';
+    shown = Math.min(shown + 8, total);
+    document.getElementById('list').insertAdjacentHTML('beforeend', html);
+    if (shown >= total) document.getElementById('x').style.display = 'none';
+  }, 150);
+});
+</script>""".replace("__CAT__", category)
+    return (
+        f"<html><head><title>{category}</title>{GROW_CSS}</head><body><nav><button>Więcej</button></nav>{FILLER}"
+        f'<main id="list">{first}</main><footer><button id="x" class="btn"><span>{label}</span></button>'
+        f"</footer>{script}</body></html>"
+    )
+
+
+def virtual_html(category: str) -> str:
+    """Endless scroll that only keeps the newest 30 offers in the DOM (virtualised list), 60 in total."""
+    first = "".join(card_html(category, n) for n in range(1, 11))
+    script = """<script>
+var shown = 10, total = 60;
+function card(n) {
+  return '<div class="job"><h2><a href="/__CAT__/offer-' + n + '">Python Developer ' + n + '</a></h2>' +
+         '<span class="company">Company ' + n + '</span><span class="loc">Wrocław</span>' +
+         '<span class="salary">' + (10000 + n * 100) + ' PLN</span></div>';
+}
+new IntersectionObserver(function (e) {
+  if (!e[0].isIntersecting || shown >= total) return;
+  var list = document.getElementById('list'), html = '';
+  for (var i = shown + 1; i <= Math.min(shown + 10, total); i++) html += card(i);
+  shown = Math.min(shown + 10, total);
+  list.insertAdjacentHTML('beforeend', html);
+  while (list.children.length > 30) list.removeChild(list.firstChild);
+}).observe(document.getElementById('sentinel'));
+</script>""".replace("__CAT__", category)
+    return (
+        f"<html><head><title>{category}</title>{GROW_CSS}</head><body>{FILLER}"
+        f'<main id="list">{first}</main><div id="sentinel" style="height:20px"></div>{script}</body></html>'
+    )
+
+
 def listing_html(category: str, page: int, pages: int = 3, per_page: int = 4) -> str:
     cards = []
     for i in range(per_page if page <= pages else 0):
@@ -220,6 +338,20 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(grow_html("infinite", "scroll"))
         elif path == "/ldmore":
             self._send(grow_html("ldmore", "scroll", jsonld=True))
+        elif path == "/clickpager":
+            self._send(click_pager_html("clickpager", "arrows"))
+        elif path == "/muipager":
+            self._send(click_pager_html("muipager", "buttons"))
+        elif path == "/spanchors":
+            self._send(click_pager_html("spanchors", "anchors"))
+        elif path == "/clicknumbers":
+            self._send(click_pager_html("clicknumbers", "numbers"))
+        elif path == "/expand":
+            self._send(expand_html("expand", "Rozwiń"))
+        elif path == "/expandall":
+            self._send(expand_html("expandall", "Pokaż wszystkie oferty"))
+        elif path == "/virtual":
+            self._send(virtual_html("virtual"))
         elif path == "/ld":
             self._send(JSONLD_PAGE)
         elif path == "/jsapp":

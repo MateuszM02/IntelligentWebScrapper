@@ -67,15 +67,20 @@ mm-scraper scrape localhost:3000/jobs                                  # your ow
 
 ### Pages, "show more" buttons and endless scroll
 
-Lists come in three shapes and all three are handled:
+Lists come in four shapes and all are handled:
 
 - **Numbered pages / "Next" links** (`?page=2`, `?pn=2`, `/page/2/`, "Next", "Następna"): the
   pattern is learned from the page; when the site shows no pagination at all, common
   parameters (`page`, `pn`, `p`, `pageNumber`, `strona`) are tried. *Max pages* limits this.
   A page with nothing new ends the crawl.
-- **"Show more" buttons and endless scroll**: when no pages exist, the headless browser clicks the
-  button / scrolls until nothing new appears. Without a *Max records* value it stops at 200
-  records (`MM_SCRAPER_PROGRESSIVE_RECORDS`); with one, it stops there.
+- **A pager without addresses** (buttons or list items "1 2 3 … 12" and an arrow, as on
+  bulldogjob.pl): the headless browser clicks the next number / arrow, page after page, up to
+  *Max pages*. Links that only the page's own JavaScript honours are clicked the same way.
+- **"Show more" / "Rozwiń" buttons and endless scroll**: the browser clicks the button (in
+  English, Polish, German, French and Spanish) and scrolls until nothing new appears. Without a
+  *Max records* value it stops at 200 records (`MM_SCRAPER_PROGRESSIVE_RECORDS`).
+- **Lists that drop old items while you scroll** (virtualised lists): every item is copied when
+  it is first seen, so nothing is lost.
 - **Max records** is a hard cap for every kind of site (the result is trimmed to it, and no
   further pages are fetched). Setting *Max pages* to 1 and leaving *Max records* empty means
   "just this one page".

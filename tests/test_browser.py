@@ -98,3 +98,62 @@ def test_browser_unavailable_keeps_first_batch_and_explains(db, site, fake_claud
     job = db.get_job(job_id)
     assert job["status"] == "done" and job["item_count"] == 10
     assert any("browser tier is needed" in e["msg"] for e in job["log"])
+
+
+# --------------------------------------------- bulldogjob-style sites
+def titles(items):
+    return [i["title"] for i in items]
+
+
+def test_click_only_pager_with_arrows_is_followed(db, site, fake_claude, quick_scroll):
+    """No hrefs anywhere, server ignores ?page: the numbered / arrow pager has to be clicked."""
+    job, items = run_real(db, f"{site}/clickpager", max_pages=4)
+    assert job["status"] == "done", job["error"]
+    assert titles(items) == [f"Python Developer {n}" for n in range(1, 41)]      # 4 pages x 10
+    assert any("pager" in e["msg"].lower() for e in job["log"])
+
+
+def test_click_only_pager_numbers_only_reaches_the_last_page(db, site, fake_claude, quick_scroll):
+    job, items = run_real(db, f"{site}/clicknumbers", max_pages=10)
+    assert job["status"] == "done", job["error"]
+    assert titles(items) == [f"Python Developer {n}" for n in range(1, 61)]      # all 6 pages
+    assert fake_claude.calls == 1
+
+
+def test_click_pager_respects_max_records_and_one_page(db, site, fake_claude, quick_scroll):
+    _, items = run_real(db, f"{site}/clickpager", max_pages=10, max_records=25)
+    assert len(items) == 25
+    _, items = run_real(db, f"{site}/clickpager", max_pages=1)
+    assert len(items) == 10
+
+
+def test_expand_button_with_unusual_label(db, site, fake_claude, quick_scroll):
+    job, items = run_real(db, f"{site}/expand", max_pages=5)
+    assert job["status"] == "done", job["error"]
+    assert titles(items) == [f"Python Developer {n}" for n in range(1, 41)]      # the 'Więcej' in the menu is not it
+
+
+def test_show_all_offers_button(db, site, fake_claude, quick_scroll):
+    _, items = run_real(db, f"{site}/expandall", max_pages=5)
+    assert len(items) == 40
+
+
+def test_virtualised_infinite_scroll_keeps_every_item(db, site, fake_claude, quick_scroll):
+    """Only the newest 30 offers stay in the DOM; the earlier ones must have been collected on the way."""
+    job, items = run_real(db, f"{site}/virtual", max_pages=5)
+    assert job["status"] == "done", job["error"]
+    assert titles(items) == [f"Python Developer {n}" for n in range(1, 61)]
+
+
+def test_pager_anchors_with_urls_that_the_server_ignores(db, site, fake_claude, quick_scroll):
+    """Hrefs exist (?page=N) but only the page's own JavaScript honours them: the server returns page 1."""
+    job, items = run_real(db, f"{site}/spanchors", max_pages=3)
+    assert job["status"] == "done", job["error"]
+    assert titles(items) == [f"Python Developer {n}" for n in range(1, 31)]
+
+
+def test_material_style_button_pager(db, site, fake_claude, quick_scroll):
+    """<button aria-current> numbers and a 'Go to next page' arrow, disabled with Mui-disabled on the last page."""
+    job, items = run_real(db, f"{site}/muipager", max_pages=20)
+    assert job["status"] == "done", job["error"]
+    assert titles(items) == [f"Python Developer {n}" for n in range(1, 61)]

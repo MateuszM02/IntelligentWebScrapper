@@ -40,13 +40,37 @@ class Page:
 
 @dataclass
 class Progressive:
-    """Settings for loading a page that grows by itself ("show more" button / infinite scroll)."""
+    """Settings for loading a page that grows by itself ("show more" button / infinite scroll)
+    or that pages with buttons instead of links (a pager without URLs)."""
 
-    item_selector: str | None   # CSS selector of one item, to count them (None = watch page height)
-    target: int                 # stop once this many items are on the page
+    item_selector: str | None   # CSS selector of one item (None = the page is searched for the list)
+    target: int                 # hard record cap set by the user (0 = none)
+    auto: int = 200             # cap for scroll / "show more" sites when the user set none
+    max_pages: int = 5          # how many pages to click through on a link-less pager
     pause_ms: int = 1200        # wait after each scroll / click for new content to arrive
     max_rounds: int = 150
     budget_ms: int = 240_000    # hard time limit for the whole loop
+
+
+@dataclass
+class ProgressiveInfo:
+    """What the in-page script reports back (read from attributes it leaves on <body>)."""
+
+    clicks: int = 0
+    pages: int = 1
+    pager: bool = False
+    items: int = 0
+
+
+def read_progressive_info(page_html: str) -> ProgressiveInfo:
+    def attr(name: str) -> str:
+        m = re.search(rf'data-mm-{name}="(\d+)"', page_html[:20000])
+        return m.group(1) if m else "0"
+
+    return ProgressiveInfo(
+        clicks=int(attr("clicks")), pages=max(1, int(attr("pages"))), pager=attr("pager") == "1",
+        items=int(attr("items")),
+    )
 
 
 class Fetcher(Protocol):
@@ -119,63 +143,239 @@ class HttpFetcher:
         self._client.close()
 
 
-# Runs inside the page. Clicks "show more"-style buttons and scrolls to the bottom, round after
-# round, until the page stops growing, enough items are present, or the time budget is spent.
-# __CFG__ is replaced by a JSON object.
+# Runs inside the page, round after round, until nothing new appears, enough items were collected
+# or the time budget is spent. Each round it (1) clicks a "show more" / "Rozwiń" button, else
+# (2) clicks the next entry of a pager that has no links (buttons / <li>), and (3) scrolls down.
+# Every item seen is copied, so lists that replace or virtualise their content lose nothing; at the
+# end the copies are put back into the page. __CFG__ is replaced by a JSON object.
 PROGRESSIVE_JS = r"""
 const cfg = __CFG__;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const started = Date.now();
-const count = () => {
-  if (!cfg.item) return 0;
-  try { return document.querySelectorAll(cfg.item).length; } catch (e) { return 0; }
-};
+const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 const height = () => Math.max(
   document.body ? document.body.scrollHeight : 0, document.documentElement.scrollHeight);
-const MORE = new RegExp(
-  '(show|load|see|view|display)\\s+(more|next)|more\\s+(jobs|offers|results|items|products|listings)' +
-  '|poka[żz]\\s+(wi[ęe]cej|kolejne|nast[ęe]pne)|zobacz\\s+(wi[ęe]cej|kolejne)|wczytaj\\s+wi[ęe]cej' +
-  '|za[łl]aduj\\s+(wi[ęe]cej|kolejne)|wi[ęe]cej\\s+(ofert|wynik)|mehr\\s+(anzeigen|laden)' +
-  '|weitere\\s+(laden|anzeigen)|afficher\\s+plus|voir\\s+plus|cargar\\s+m[áa]s|ver\\s+m[áa]s' +
-  '|mostrar\\s+m[áa]s', 'i');
+const top = (el) => el.getBoundingClientRect().top + window.scrollY;
 const visible = (el) => {
   const r = el.getBoundingClientRect();
   const s = getComputedStyle(el);
   return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
 };
-const findMore = () => {
-  const nodes = document.querySelectorAll(
-    'button, [role=button], input[type=button], input[type=submit], a');
-  for (const el of nodes) {
-    const text = String(el.innerText || el.value || el.getAttribute('aria-label') || '').trim();
-    if (!text || text.length > 60 || !MORE.test(text) || el.disabled || !visible(el)) continue;
-    if (el.tagName === 'A') {                 // a real link would leave the page
-      const href = el.getAttribute('href');
-      if (href && href !== '#' && !href.startsWith('javascript:')) continue;
+
+// ---------------------------------------------------------------- the list items
+// Either the schema's selector, or the biggest group of look-alike siblings that contain text.
+let guessed = null;
+const guessItems = () => {
+  let best = null, bestScore = 0;
+  for (const parent of document.body.querySelectorAll('*')) {
+    if (parent.children.length < 5 || /^(SELECT|DATALIST|SCRIPT|STYLE|HEAD|NAV)$/.test(parent.tagName)) continue;
+    const groups = new Map();
+    for (const child of parent.children) {
+      if (/^(SCRIPT|STYLE|LINK|META|OPTION|BR|HR|SVG)$/i.test(child.tagName)) continue;
+      const key = child.tagName + '|' + child.className;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(child);
     }
-    return el;
+    for (const [key, members] of groups) {
+      if (members.length < 5) continue;
+      const lengths = members.map((m) => norm(m.innerText).length);
+      const avg = lengths.reduce((a, b) => a + b, 0) / members.length;
+      if (avg < 25) continue;                                  // page numbers, menu entries, tags
+      const score = members.length * Math.min(avg, 400);
+      if (score > bestScore) { bestScore = score; best = { parent, key }; }
+    }
   }
-  return null;
+  return best;
 };
-let stable = 0, clicks = 0, rounds = 0;
-let last = [count(), height()];
-for (; rounds < cfg.rounds; rounds++) {
-  if (cfg.target && count() >= cfg.target) break;
-  if (Date.now() - started > cfg.budget) break;
-  const button = findMore();
-  if (button) {
-    button.scrollIntoView({ block: 'center' });
-    button.click();
-    clicks++;
+const items = () => {
+  if (cfg.item) {
+    try {
+      const found = Array.from(document.querySelectorAll(cfg.item));
+      if (found.length) return found;
+    } catch (e) { /* bad selector: fall through to guessing */ }
   }
-  window.scrollTo(0, height());
-  await sleep(cfg.pause);
-  const now = [count(), height()];
-  if (now[0] === last[0] && now[1] === last[1]) { if (++stable >= 3) break; } else { stable = 0; }
-  last = now;
+  if (!guessed || !guessed.parent.isConnected) guessed = guessItems();
+  if (!guessed) return [];
+  const found = Array.from(guessed.parent.children).filter((c) => c.tagName + '|' + c.className === guessed.key);
+  if (found.length) return found;
+  guessed = guessItems();
+  return guessed ? Array.from(guessed.parent.children).filter((c) => c.tagName + '|' + c.className === guessed.key) : [];
+};
+const itemKey = (el) => {
+  const a = el.querySelector('a[href]') || (el.tagName === 'A' ? el : null);
+  return a ? a.href : norm(el.innerText).slice(0, 200);
+};
+
+// Pages that replace or virtualise their list lose items we have already seen: keep a copy of each.
+const seen = new Map();          // key -> clone (insertion order = order of appearance)
+const harvest = () => {
+  let added = 0;
+  for (const el of items()) {
+    const key = itemKey(el);
+    if (key && !seen.has(key)) { seen.set(key, el.cloneNode(true)); added++; }
+  }
+  return added;
+};
+const signature = () => {
+  const list = items();
+  return list.length + '|' + (list.length ? itemKey(list[0]) + '|' + itemKey(list[list.length - 1]) : '') + '|' + height();
+};
+
+// ---------------------------------------------------------------- "show more" buttons
+const MORE = new RegExp(
+  '(show|load|see|view|display)\\s+(more|next|all)|more\\s+(jobs|offers|results|items|products|listings)' +
+  '|expand(\\s+(all|list|results|offers))?\\s*$|poka[żz]\\s+(wi[ęe]cej|kolejne|nast[ęe]pne|wszystkie)' +
+  '|zobacz\\s+(wi[ęe]cej|kolejne|wszystkie)|wy[śs]wietl\\s+wi[ęe]cej|wczytaj\\s+wi[ęe]cej' +
+  '|za[łl]aduj\\s+(wi[ęe]cej|kolejne)|wi[ęe]cej\\s+(ofert|wynik)|rozwi[ńn](\\s+(list[ęe]|wyniki|wi[ęe]cej|ofert\\w*))?\\s*$' +
+  '|mehr\\s+(anzeigen|laden)|weitere\\s+(laden|anzeigen)|afficher\\s+plus|voir\\s+plus|cargar\\s+m[áa]s' +
+  '|ver\\s+m[áa]s|mostrar\\s+m[áa]s', 'i');
+const BARE_MORE = /^(wi[ęe]cej|more|mehr|plus|m[áa]s|\+)\W*$/i;      // too vague unless it sits below the list
+const textOf = (el) => norm(el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('title'));
+// Links with a real address are clickable too: pages that route on the client handle the click
+// themselves; for the rest this guard cancels the navigation, which would destroy the script.
+let clicking = false;
+document.addEventListener('click', (e) => { if (clicking && !e.defaultPrevented) e.preventDefault(); });
+const press = (el) => {
+  const target = el.querySelector('a, button') || el;
+  target.scrollIntoView({ block: 'center' });
+  clicking = true;
+  try { target.click(); } finally { clicking = false; }
+};
+const isDisabled = (el) => {
+  for (let node = el, i = 0; node && i < 3; node = node.parentElement, i++) {
+    if (node.disabled || node.getAttribute('aria-disabled') === 'true') return true;
+    if (/(^|[\s_-])(disabled|inactive)([\s_-]|$)/i.test(String(node.className || ''))) return true;
+  }
+  return false;
+};
+const findMore = () => {
+  const list = items();
+  const lastTop = list.length ? top(list[list.length - 1]) : null;
+  const nodes = document.querySelectorAll('button, [role=button], input[type=button], input[type=submit], a, summary');
+  let fallback = null;
+  for (const el of nodes) {
+    const text = textOf(el);
+    if (!text || text.length > 60 || isDisabled(el) || !visible(el)) continue;
+    const below = lastTop === null || top(el) >= lastTop - 150;           // a button for the list sits after it
+    if (MORE.test(text)) { if (below) return el; fallback = fallback || el; }
+    else if (BARE_MORE.test(text) && below && lastTop !== null) return el;
+  }
+  return fallback;
+};
+
+// ---------------------------------------------------------------- pagers without links (buttons, <li>)
+const NEXT_TEXT = /^(next|nast[ęe]pna|dalej|kolejna|weiter|suivante?|siguiente)(\s+(strona|page))?$/i;
+const NEXT_SYMBOL = /^[›»→>▶►❯⟩]+$/;
+const isCurrent = (el) => {
+  for (let node = el, i = 0; node && i < 2; node = node.firstElementChild, i++) {
+    if (['true', 'page', 'step', 'location'].includes(node.getAttribute('aria-current'))) return true;
+    if (/(^|[\s_-])(active|current|selected)([\s_-]|$)/i.test(String(node.className || ''))) return true;
+    if (node.getAttribute('aria-selected') === 'true') return true;
+  }
+  return false;
+};
+const findPager = (viewed) => {
+  const list = items();
+  const firstTop = list.length ? top(list[0]) : 0;
+  const clickable = Array.from(document.querySelectorAll('li, button, a, [role=button], span, div'))
+    .filter((el) => visible(el) && top(el) >= firstTop);
+  // numbered entries, grouped by their parent
+  const groups = new Map();
+  for (const el of clickable) {
+    if (el.children.length > 1 || !/^\d{1,4}$/.test(norm(el.innerText))) continue;
+    if (!groups.has(el.parentElement)) groups.set(el.parentElement, []);
+    groups.get(el.parentElement).push(el);
+  }
+  let best = null;
+  for (const [parent, els] of groups) {
+    const nums = els.map((e) => parseInt(norm(e.innerText), 10));
+    if (els.length >= 3 && Math.max(...nums) - Math.min(...nums) <= els.length + 2 && (!best || els.length > best.els.length)) {
+      best = { parent, els, nums };
+    }
+  }
+  if (best) {
+    const idx = best.els.findIndex(isCurrent);
+    const current = idx >= 0 ? best.nums[idx] : viewed;
+    const nextNum = best.els.filter((e, i) => best.nums[i] > current && !isDisabled(e))
+      .sort((a, b) => parseInt(norm(a.innerText), 10) - parseInt(norm(b.innerText), 10))[0];
+    const exact = best.els.find((e, i) => best.nums[i] === current + 1 && !isDisabled(e));
+    // the pager's arrow: a sibling or a neighbour of the number list
+    const scope = best.parent.parentElement || best.parent;
+    const arrow = Array.from(scope.querySelectorAll('li, button, a, [role=button], span, div'))
+      .find((el) => !isDisabled(el) && visible(el) && el.children.length <= 1 && isNext(el));
+    if (exact) return { el: exact, how: 'page ' + (current + 1) };
+    if (arrow) return { el: arrow, how: 'next arrow' };
+    if (nextNum) return { el: nextNum, how: 'page ' + norm(nextNum.innerText) };
+    return null;
+  }
+  // no numbers: a lone "Next" control
+  const lone = clickable.find((el) => !isDisabled(el) && el.children.length <= 1 && isNext(el));
+  return lone ? { el: lone, how: 'next arrow' } : null;
+};
+const isNext = (el) => {
+  const label = norm(el.getAttribute('aria-label') || el.getAttribute('title') || '');
+  const text = norm(el.innerText);
+  if (/(prev|poprz|wstecz|back|zur[üu]ck|pr[ée]c)/i.test(label + ' ' + String(el.className || ''))) return false;
+  if (NEXT_TEXT.test(text) || NEXT_SYMBOL.test(text) || NEXT_TEXT.test(label)) return true;
+  if (/(^|\s)(next|nast[ęe]pna|kolejna)/i.test(label)) return true;
+  return !text && /(^|[\s_-])(next|nast)/i.test(String(el.className || ''));
+};
+
+// ---------------------------------------------------------------- main loop
+let stable = 0, clicks = 0, rounds = 0, viewed = 1, pagerUsed = false;
+harvest();
+const enough = () => {
+  const limit = cfg.target || (pagerUsed ? Infinity : cfg.auto);
+  return limit && seen.size >= limit;
+};
+for (; rounds < cfg.rounds; rounds++) {
+  if (enough() || Date.now() - started > cfg.budget) break;
+  const before = signature();
+  const known = seen.size;
+  let acted = false;
+  const more = findMore();
+  if (more) {
+    press(more);
+    clicks++; acted = true;
+  } else if (viewed < cfg.maxPages) {
+    const pager = findPager(viewed);
+    if (pager) {
+      press(pager.el);
+      clicks++; acted = true; pagerUsed = true; viewed++;
+    }
+  }
+  if (!acted || !pagerUsed) window.scrollTo(0, height());
+  // wait for the page to react (a pager usually fetches data first)
+  const deadline = Date.now() + (acted ? cfg.pause * 4 : cfg.pause);
+  await sleep(Math.min(cfg.pause, 400));
+  while (Date.now() < deadline && signature() === before) await sleep(100);
+  await sleep(Math.min(cfg.pause, 300));
+  harvest();
+  if (seen.size === known && signature() === before) {
+    if (pagerUsed && acted) viewed--;                         // the click changed nothing: not a new page
+    if (++stable >= 3) break;
+  } else { stable = 0; }
 }
+harvest();
+
+// Hand the page back with every item present: put items that scrolled / paged away back into the list.
+const live = new Map(items().map((el) => [itemKey(el), el]));
+const missing = [...seen.keys()].filter((k) => !live.has(k));
+if (missing.length) {
+  const anchor = items()[0];
+  const parent = anchor ? anchor.parentElement : document.body;
+  const ordered = [...seen.keys()].map((k) => live.get(k) || seen.get(k));
+  const holder = document.createDocumentFragment();
+  ordered.forEach((el) => holder.appendChild(el));
+  parent.appendChild(holder);
+}
+document.body.setAttribute('data-mm-rounds', String(rounds));
+document.body.setAttribute('data-mm-clicks', String(clicks));
+document.body.setAttribute('data-mm-pages', String(viewed));
+document.body.setAttribute('data-mm-pager', pagerUsed ? '1' : '0');
+document.body.setAttribute('data-mm-items', String(seen.size));
 window.scrollTo(0, 0);
-return { rounds: rounds, clicks: clicks, items: count() };
+return { rounds: rounds, clicks: clicks, pages: viewed, items: seen.size };
 """
 
 
@@ -240,6 +440,8 @@ class BrowserFetcher:
         cfg = {
             "item": progressive.item_selector or "",
             "target": progressive.target,
+            "auto": progressive.auto,
+            "maxPages": progressive.max_pages,
             "pause": progressive.pause_ms,
             "rounds": progressive.max_rounds,
             "budget": progressive.budget_ms,
@@ -251,7 +453,7 @@ class BrowserFetcher:
                 cache_mode=CacheMode.BYPASS,
                 js_code=[js],
                 wait_until="load",
-                page_timeout=90_000,
+                page_timeout=progressive.budget_ms + 60_000,
                 delay_before_return_html=0.5,
                 remove_overlay_elements=True,   # cookie banners / modals that block clicks
                 verbose=False,
