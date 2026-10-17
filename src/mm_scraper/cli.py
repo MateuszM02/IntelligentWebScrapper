@@ -88,6 +88,13 @@ def cmd_scrape(args: argparse.Namespace) -> int:
     return 0
 
 
+def warn_if_outdated() -> None:
+    from . import updates  # noqa: PLC0415
+
+    for warning in updates.check().warnings:
+        print(f"WARNING: {warning}", file=sys.stderr)
+
+
 def cmd_setup(_: argparse.Namespace) -> int:
     """Download Chromium for the browser tier."""
     print("Installing Chromium for the browser tier (about 150 MB, once)…")
@@ -118,6 +125,16 @@ def cmd_doctor(_: argparse.Namespace) -> int:
     browser = _browser_status()
     print(f"{'[ok]  ' if browser['ok'] else '[warn]'} Browser tier: {browser['detail']}")
     problems += 0 if browser["ok"] else 1
+
+    from . import updates  # noqa: PLC0415
+
+    status = updates.check()
+    for warning in status.warnings:
+        problems += 1
+        print(f"[warn] Version: {warning}")
+    if not status.warnings:
+        where = f"GitHub has {status.github_version}" if status.github_version else "GitHub not checked"
+        print(f"[ok]   Version {status.current} is the newest ({where}).")
     return 0 if problems == 0 else 1
 
 
@@ -175,6 +192,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):
         args = parser.parse_args(["serve", *(argv or [])])
+    if args.func is not cmd_doctor:              # doctor reports it itself
+        warn_if_outdated()
     try:
         return int(args.func(args) or 0)
     except KeyboardInterrupt:

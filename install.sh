@@ -104,6 +104,25 @@ offer_extras() {
   fi
 }
 
+# The version in this folder (src/mm_scraper/__init__.py) and the one installed now (empty if none).
+source_version() { sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' "$1/src/mm_scraper/__init__.py" | head -n 1; }
+installed_version() { have mm-scraper && mm-scraper --version 2>/dev/null | sed -n 's/^mm-scraper \(.*\)$/\1/p'; }
+
+# Same version as installed: uv may reuse its cached build. Any other version: MM-Scraper itself is
+# rebuilt from this folder, never taken from the cache (its dependencies still come from the cache;
+# they are pinned by version, so that is safe).
+install_mm_scraper() {
+  new="$(source_version "$1")"
+  old="$(installed_version || true)"
+  if [ -n "$old" ] && [ "$old" = "$new" ]; then
+    echo "Installing MM-Scraper $new (already installed: reusing the cached build)..."
+    uv tool install --force --python 3.12 "$1"
+  else
+    echo "Installing MM-Scraper $new (installed: ${old:-none}; building it fresh, without the cache)..."
+    uv tool install --force --reinstall-package mm-scraper --refresh-package mm-scraper --python 3.12 "$1"
+  fi
+}
+
 # Lets tests load the functions above without installing anything.
 if [ "${MM_SCRAPER_INSTALL_SOURCE_ONLY:-0}" = "1" ]; then return 0 2>/dev/null || exit 0; fi
 
@@ -116,8 +135,7 @@ if ! have uv; then
 fi
 have uv || { echo "uv is not on PATH; open a new terminal and re-run." >&2; exit 1; }
 
-echo "Installing MM-Scraper..."
-uv tool install --force --reinstall-package mm-scraper --refresh-package mm-scraper --python 3.12 "$here"
+install_mm_scraper "$here" || { echo "uv tool install failed" >&2; exit 1; }
 uv tool update-shell >/dev/null 2>&1 || true
 
 if [ "${MM_SCRAPER_SKIP_BROWSER:-0}" != "1" ]; then

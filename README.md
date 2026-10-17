@@ -37,9 +37,18 @@ The [Claude CLI](https://docs.claude.com/en/docs/claude-code) writes the extract
 new site using your subscription (no API tokens). Without it, pages that already contain
 structured data (JSON-LD), JSON files, PDF tables and sites you have scraped before still work.
 
-**Update:** `git pull` (or download the ZIP again), then run the installer again. Check that you have the new
-build with `mm-scraper --version`. If `git pull` says "Already up to date" but `git log -1` doesn't show the latest
-commit, you pulled before it was pushed: pull again.
+**Update:** `git pull` (or download the ZIP again), then run the installer again. It rebuilds
+MM-Scraper whenever the version in the folder differs from the installed one, and only reuses the
+cached build when they match. `mm-scraper --version` shows what you run. Whenever `mm-scraper` starts
+(`serve`, `scrape`, `doctor`) it checks for a newer version and says what to run, e.g.:
+
+```
+WARNING: you are using MM-Scraper 0.2.0 instead of the newest 0.3.0 (on GitHub). Update with: git -C "C:\...\MM-Scraper" pull, then powershell -ExecutionPolicy Bypass -File "C:\...\MM-Scraper\install.ps1"
+```
+
+It compares with the folder it was installed from (you pulled but did not re-run the installer) and
+with GitHub (you have not pulled yet; uses that folder's git checkout and your git login, with a
+6-second timeout, never asks for a password). `MM_SCRAPER_NO_UPDATE_CHECK=1` turns the GitHub part off.
 
 ## Use
 
@@ -165,6 +174,7 @@ SQLite database in your OS app-data folder (`mm-scraper`), or set `MM_SCRAPER_HO
 | `MM_SCRAPER_SKIP_BROWSER` | unset | `1` = installer skips the Chromium download |
 | `MM_SCRAPER_AUTO_INSTALL` | unset | `1` = installer installs Git / Claude CLI without asking |
 | `MM_SCRAPER_NO_EXTRAS` | unset | `1` = installer never offers Git / Claude CLI |
+| `MM_SCRAPER_NO_UPDATE_CHECK` | unset | `1` = don't ask GitHub for a newer version at start |
 
 ## Safety and limits
 

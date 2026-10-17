@@ -132,6 +132,36 @@ function Invoke-Extras {
     }
 }
 
+# The version in this folder (src\mm_scraper\__init__.py) and the one installed now ("" if none).
+function Get-SourceVersion([string]$dir) {
+    $line = Select-String -Path ([IO.Path]::Combine($dir, "src", "mm_scraper", "__init__.py")) -Pattern '^__version__ = "([^"]+)"' | Select-Object -First 1
+    if ($line) { return $line.Matches[0].Groups[1].Value }
+    return ""
+}
+function Get-InstalledVersion {
+    if (-not (Test-Command mm-scraper)) { return "" }
+    $out = (& mm-scraper --version 2>$null | Out-String)
+    if ($out -match 'mm-scraper\s+(\S+)') { return $Matches[1] }
+    return ""
+}
+
+# Same version as installed: uv may reuse its cached build. Any other version: MM-Scraper itself is
+# rebuilt from this folder, never taken from the cache (its dependencies still come from the cache;
+# they are pinned by version, so that is safe).
+function Install-MMScraper([string]$dir) {
+    $new = Get-SourceVersion $dir
+    $old = Get-InstalledVersion
+    if ($old -and $old -eq $new) {
+        Write-Host "Installing MM-Scraper $new (already installed: reusing the cached build)..."
+        uv tool install --force --python 3.12 "$dir"
+    } else {
+        $was = if ($old) { $old } else { "none" }
+        Write-Host "Installing MM-Scraper $new (installed: $was; building it fresh, without the cache)..."
+        uv tool install --force --reinstall-package mm-scraper --refresh-package mm-scraper --python 3.12 "$dir"
+    }
+    if ($LASTEXITCODE -ne 0) { throw "uv tool install failed" }
+}
+
 # Lets tests load the functions above without installing anything.
 if ($env:MM_SCRAPER_INSTALL_SOURCE_ONLY -eq "1") { return }
 
@@ -146,9 +176,7 @@ if (-not (Test-Command uv)) {
     throw "uv was installed but is not on PATH yet. Open a new terminal and run this script again."
 }
 
-Write-Host "Installing MM-Scraper..."
-uv tool install --force --reinstall-package mm-scraper --refresh-package mm-scraper --python 3.12 "$here"
-if ($LASTEXITCODE -ne 0) { throw "uv tool install failed" }
+Install-MMScraper $here
 uv tool update-shell | Out-Null
 $env:PATH = "$toolBin;$env:PATH"
 

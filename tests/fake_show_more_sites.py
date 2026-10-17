@@ -1,17 +1,17 @@
-"""Look-alikes of bulldogjob.pl: a Next.js job list (records embedded as __NEXT_DATA__, offers as
+"""Fake job-board sites for the tests, modelled on bulldogjob.pl: a Next.js job list (records embedded as __NEXT_DATA__, offers as
 <a class="JobListItem_item__..."> cards, a cookie banner) whose "Pokaż więcej ofert" control can work
 in several different ways. The real site could not be reached from the development machine, so each
 way that control may plausibly work is reproduced here and must be handled:
 
-  bdlink        a plain <a href=".../s/page,2"> in the HTML, no script at all (what a crawler may be served)
-  bdclientlink  the same link, but only added by script after the page has loaded; the pages behind it
+  more-link        a plain <a href=".../s/page,2"> in the HTML, no script at all (what a crawler may be served)
+  more-link-added-by-script  the same link, but only added by script after the page has loaded; the pages behind it
                 don't repeat it, they just carry the page number in their address
-  bdbutton      a <button> that reacts to pointerdown + pointerup only (not to `click`)
-  bdconsent     a <button> that stays dead until the cookie banner has been answered
-  bdrouter      a link handled by script (preventDefault), loading the next batch from a JSON API into a
+  more-button-pointer-only      a <button> that reacts to pointerdown + pointerup only (not to `click`)
+  more-button-after-cookies     a <button> that stays dead until the cookie banner has been answered
+  more-link-loads-json      a link handled by script (preventDefault), loading the next batch from a JSON API into a
                 NEW container (the list the script watches does not grow)
-  bdinert       a control that does nothing whatever you do
-  bdblocked     like bdlink, but pages 2+ answer 403 to anything that is not a real browser
+  more-button-dead       a control that does nothing whatever you do
+  more-link-http-blocked     like more-link, but pages 2+ answer 403 to anything that is not a real browser
 
 Every page holds 12 offers, there are 4 pages (48 offers), and the server ignores ?page=N like the real one.
 
@@ -19,8 +19,8 @@ The real site then switches mechanism (seen on bulldogjob.pl: the crawl stopped 
 page 1 has the "show more" link, page 2 onwards only a numbered pager of BUTTONS (no next link). These
 have 6 pages (72 offers):
 
-  bdswitch      the address of each page (/s/page,N) works, so counting the number up reaches them all
-  bdswitchjs    the server ignores N (any /s/page,N shows page 2); only the button pager works: it loads
+  more-then-pager      the address of each page (/s/page,N) works, so counting the number up reaches them all
+  more-then-script-pager    the server ignores N (any /s/page,N shows page 2); only the button pager works: it loads
                 each page from a JSON API, in the browser
 """
 from __future__ import annotations
@@ -30,8 +30,8 @@ import re
 
 PER, PAGES = 12, 4
 TOTAL = PER * PAGES
-VARIANTS = ("bdlink", "bdclientlink", "bdbutton", "bdconsent", "bdrouter", "bdinert", "bdblocked")
-SWITCH = ("bdswitch", "bdswitchjs")
+VARIANTS = ("more-link", "more-link-added-by-script", "more-button-pointer-only", "more-button-after-cookies", "more-link-loads-json", "more-button-dead", "more-link-http-blocked")
+SWITCH = ("more-then-pager", "more-then-script-pager")
 SWITCH_PAGES = 6
 
 
@@ -110,17 +110,17 @@ def _control_and_script(variant: str, page: int) -> tuple[str, str]:
         if page == 1:
             return f'<a class="more" href="{nxt}">Pokaż więcej ofert</a>', ""
         return _button_pager(variant, page)
-    if variant in ("bdlink", "bdblocked"):
+    if variant in ("more-link", "more-link-http-blocked"):
         return (f'<a class="more" href="{nxt}">Pokaż więcej ofert</a>' if nxt else ""), ""
-    if variant == "bdclientlink":
+    if variant == "more-link-added-by-script":
         script = (
             "<script>setTimeout(function(){var a=document.createElement('a');a.className='more';"
             f"a.href='{nxt}';a.textContent='Pokaż więcej ofert';document.body.appendChild(a);}},300);</script>"
         ) if (nxt and page == 1) else ""          # pages 2+ do not repeat it: only their address shows the pattern
         return "", script
-    if variant == "bdinert":
+    if variant == "more-button-dead":
         return '<button class="more">Pokaż więcej ofert</button>', ""
-    if variant in ("bdbutton", "bdconsent"):
+    if variant in ("more-button-pointer-only", "more-button-after-cookies"):
         everything = json.dumps([job(n) for n in range(1, TOTAL + 1)])
         reveal = (
             f"var all={everything},shown={PER};{CARD_JS}"
@@ -129,7 +129,7 @@ def _control_and_script(variant: str, page: int) -> tuple[str, str]:
             "if(shown>=all.length)document.getElementById('more').style.display='none';}"
             "var b=document.getElementById('more');"
         )
-        if variant == "bdbutton":
+        if variant == "more-button-pointer-only":
             # reacts to pointer events only: a bare element.click() does nothing
             wire = "var armed=false;b.addEventListener('pointerdown',function(){armed=true;});" \
                    "b.addEventListener('pointerup',function(){if(armed){armed=false;more();}});"
@@ -137,14 +137,14 @@ def _control_and_script(variant: str, page: int) -> tuple[str, str]:
             wire = ("document.getElementById('cc-accept').addEventListener('click',function(){"
                     "document.getElementById('cookie-consent').remove();b.addEventListener('click',more);});")
         return '<button id="more" class="more">Pokaż więcej ofert</button>', f"<script>{reveal}{wire}</script>"
-    if variant == "bdrouter":
+    if variant == "more-link-loads-json":
         script = (
             f"<script>{CARD_JS}var next=2,a=document.getElementById('more');"
             "a.addEventListener('click',function(e){e.preventDefault();var p=next;"
-            "fetch('/api/bdrouter?page='+p).then(function(r){return r.json();}).then(function(d){"
+            "fetch('/api/more-link-loads-json?page='+p).then(function(r){return r.json();}).then(function(d){"
             "var div=document.createElement('div');div.className='chunk';div.innerHTML=d.jobs.map(card).join('');"
             "document.getElementById('list').after(div);next=p+1;"
-            f"if(next>{PAGES})a.style.display='none';else a.href='/bdrouter/s/page,'+next;}});}});</script>"
+            f"if(next>{PAGES})a.style.display='none';else a.href='/more-link-loads-json/s/page,'+next;}});}});</script>"
         )
         return f'<a id="more" class="more" href="{nxt}">Pokaż więcej ofert</a>' if nxt else "", script
     raise ValueError(variant)
@@ -159,8 +159,8 @@ def page_html(variant: str, page: int) -> str:
         f"<html><head><title>Oferty pracy IT</title></head><body>{BANNER}{NAV}"
         f'<main><div id="list">{"".join(card(j) for j in jobs)}</div>{control}</main>{FOOTER}'
         f'<script id="__NEXT_DATA__" type="application/json">{next_data}</script>'
-        # accepting the cookies just closes the banner (bdconsent additionally wires its button, see above)
-        + ("" if variant == "bdconsent" else
+        # accepting the cookies just closes the banner (more-button-after-cookies additionally wires its button, see above)
+        + ("" if variant == "more-button-after-cookies" else
            "<script>document.getElementById('cc-accept').addEventListener('click',function(){"
            "document.getElementById('cookie-consent').remove();});</script>")
         + script + "</body></html>"
@@ -169,17 +169,17 @@ def page_html(variant: str, page: int) -> str:
 
 def route(path: str, query: dict[str, list[str]], headers: dict[str, str] | None = None) -> tuple | None:
     """(body, content type[, status]) for the replica sites, or None when `path` is not one of them."""
-    m = re.match(r"^/api/(bdrouter|bdswitchjs)$", path)
+    m = re.match(r"^/api/(more-link-loads-json|more-then-script-pager)$", path)
     if m:
         return json.dumps({"jobs": jobs_on(int(query.get("page", ["1"])[0]))}), "application/json"
-    m = re.match(r"^/(bd\w+)(?:/s/page,(\d+))?$", path)
+    m = re.match(r"^/([a-z-]+)(?:/s/page,(\d+))?$", path)
     if m and m.group(1) in VARIANTS + SWITCH:
         page = int(m.group(2) or 1)
         if not 1 <= page <= pages_of(m.group(1)):
             return None                       # past the last page: 404, like a real site
-        if m.group(1) == "bdswitchjs":
+        if m.group(1) == "more-then-script-pager":
             page = min(page, 2)               # this server ignores the number in the address
-        if m.group(1) == "bdblocked" and page >= 2 and "image/avif" not in (headers or {}).get("Accept", ""):
+        if m.group(1) == "more-link-http-blocked" and page >= 2 and "image/avif" not in (headers or {}).get("Accept", ""):
             return "Forbidden", "text/plain", 403       # real browsers advertise image/avif; scripts rarely do
         return page_html(m.group(1), page), "text/html; charset=utf-8"
     return None

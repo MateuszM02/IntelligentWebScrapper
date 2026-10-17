@@ -1,6 +1,6 @@
 """bulldogjob.pl-style "Pokaż więcej ofert" controls, every plausible way they can work.
 
-The replicas live in bulldog_sites.py. Each one holds 48 offers in 4 pages of 12. Real bulldogjob.pl
+The replicas live in fake_show_more_sites.py. Each one holds 48 offers in 4 pages of 12. Real bulldogjob.pl
 printed `3 clicks ... 50 records now (was 50)` and loaded nothing: its control did not react to a
 scripted click. The cases below make sure that however such a control works, all pages are read, and
 that a control that really does nothing is reported clearly instead of wiping or inventing results.
@@ -84,7 +84,7 @@ def http_only(tier, settings):
 
 # ---------------------------------------------------- a plain link: no browser needed at all
 def test_plain_show_more_link_is_followed_over_http(db, site, claude):
-    job, items = run(db, f"{site}/bdlink", claude, factory=http_only, max_pages=10)
+    job, items = run(db, f"{site}/more-link", claude, factory=http_only, max_pages=10)
     assert job["status"] == "done", (job["error"], messages(job))
     assert titles(items) == ALL, messages(job)
     assert claude.calls == 0
@@ -92,14 +92,14 @@ def test_plain_show_more_link_is_followed_over_http(db, site, claude):
 
 
 def test_show_more_link_respects_max_pages(db, site, claude):
-    job, items = run(db, f"{site}/bdlink", claude, factory=http_only, max_pages=2)
+    job, items = run(db, f"{site}/more-link", claude, factory=http_only, max_pages=2)
     assert job["status"] == "done", job["error"]
     assert titles(items) == ALL[:24], messages(job)
     assert any("page limit (2)" in m for m in messages(job))
 
 
 def test_show_more_link_respects_max_records(db, site, claude):
-    job, items = run(db, f"{site}/bdlink", claude, factory=http_only, max_pages=10, max_records=30)
+    job, items = run(db, f"{site}/more-link", claude, factory=http_only, max_pages=10, max_records=30)
     assert job["status"] == "done", job["error"]
     assert titles(items) == ALL[:30], messages(job)
 
@@ -108,7 +108,7 @@ def test_show_more_link_respects_max_records(db, site, claude):
 @needs_browser
 def test_pages_that_refuse_plain_http_are_fetched_with_the_browser(db, site, claude):
     """Page 1 came over plain HTTP, but the pages behind the link answer 403 to scripts."""
-    job, items = run(db, f"{site}/bdblocked", claude, max_pages=10)
+    job, items = run(db, f"{site}/more-link-http-blocked", claude, max_pages=10)
     assert job["status"] == "done", (job["error"], messages(job))
     assert titles(items) == ALL, messages(job)
     log = messages(job)
@@ -120,7 +120,7 @@ def test_pages_that_refuse_plain_http_are_fetched_with_the_browser(db, site, cla
 def test_link_added_by_script_is_followed_when_clicking_it_does_nothing(db, site, claude):
     """Nothing in the HTML names a next page; the browser finds the link, its click changes nothing,
     so its address is opened, and the pages after it are found by counting up the page number."""
-    job, items = run(db, f"{site}/bdclientlink", claude, max_pages=10)
+    job, items = run(db, f"{site}/more-link-added-by-script", claude, max_pages=10)
     assert job["status"] == "done", (job["error"], messages(job))
     assert titles(items) == ALL, messages(job)
     assert claude.calls == 0                                 # nothing grew in the browser: no schema needed
@@ -130,14 +130,14 @@ def test_link_added_by_script_is_followed_when_clicking_it_does_nothing(db, site
 
 @needs_browser
 def test_button_that_reacts_to_pointer_events_only(db, site, claude):
-    job, items = run(db, f"{site}/bdbutton", claude, max_pages=10)
+    job, items = run(db, f"{site}/more-button-pointer-only", claude, max_pages=10)
     assert job["status"] == "done", (job["error"], messages(job))
     assert titles(items) == ALL, messages(job)
 
 
 @needs_browser
 def test_button_that_is_dead_until_the_cookie_banner_is_answered(db, site, claude):
-    job, items = run(db, f"{site}/bdconsent", claude, max_pages=10)
+    job, items = run(db, f"{site}/more-button-after-cookies", claude, max_pages=10)
     assert job["status"] == "done", (job["error"], messages(job))
     assert titles(items) == ALL, messages(job)
     assert any("cookie banner" in m for m in messages(job))
@@ -146,7 +146,7 @@ def test_button_that_is_dead_until_the_cookie_banner_is_answered(db, site, claud
 @needs_browser
 def test_link_handled_by_script_that_loads_into_a_new_container(db, site, claude):
     """The watched list never grows, but every batch arrives as JSON, which is copied."""
-    job, items = run(db, f"{site}/bdrouter", claude, max_pages=10)
+    job, items = run(db, f"{site}/more-link-loads-json", claude, max_pages=10)
     assert job["status"] == "done", (job["error"], messages(job))
     assert titles(items) == ALL, messages(job)
     assert claude.calls == 0
@@ -154,7 +154,7 @@ def test_link_handled_by_script_that_loads_into_a_new_container(db, site, claude
 
 @needs_browser
 def test_control_that_does_nothing_keeps_page_one_and_says_what_it_is(db, site, claude):
-    job, items = run(db, f"{site}/bdinert", claude, max_pages=10)
+    job, items = run(db, f"{site}/more-button-dead", claude, max_pages=10)
     assert job["status"] == "done", (job["error"], messages(job))
     assert titles(items) == FIRST_PAGE, messages(job)                       # nothing lost, nothing invented
     assert claude.calls == 0                                 # and no pointless call to Claude
@@ -167,7 +167,7 @@ def test_control_that_does_nothing_keeps_page_one_and_says_what_it_is(db, site, 
 @needs_browser
 def test_show_more_clicks_count_as_pages(db, site, claude):
     """One page = one batch: --max-pages 3 on a 'show more' site gives 3 batches of 12."""
-    job, items = run(db, f"{site}/bdbutton", claude, max_pages=3)
+    job, items = run(db, f"{site}/more-button-pointer-only", claude, max_pages=3)
     assert job["status"] == "done", (job["error"], messages(job))
     assert titles(items) == ALL[:36], messages(job)
     assert any("page limit (3)" in m for m in messages(job))
@@ -175,7 +175,7 @@ def test_show_more_clicks_count_as_pages(db, site, claude):
 
 @needs_browser
 def test_record_limit_stops_show_more_before_the_page_limit(db, site, claude):
-    job, items = run(db, f"{site}/bdbutton", claude, max_records=20, max_pages=10)
+    job, items = run(db, f"{site}/more-button-pointer-only", claude, max_records=20, max_pages=10)
     assert job["status"] == "done", (job["error"], messages(job))
     assert titles(items) == ALL[:20], messages(job)
     assert any("record limit (20)" in m for m in messages(job))
@@ -188,7 +188,7 @@ SWITCH_ALL = [f"Senior Murex Specialist {n}" for n in range(1, 73)]       # 6 pa
 def test_show_more_link_then_a_pager_without_links_counts_up_the_address(db, site, claude):
     """bulldogjob.pl: page 1 links to /s/page,2; page 2 on has only buttons. Before the fix the crawl
     stopped after page 2 ("100 items" of the 500 wanted)."""
-    job, items = run(db, f"{site}/bdswitch", claude, factory=http_only)
+    job, items = run(db, f"{site}/more-then-pager", claude, factory=http_only)
     assert job["status"] == "done", (job["error"], messages(job))
     assert titles(items) == SWITCH_ALL, messages(job)
     log = messages(job)
@@ -197,9 +197,9 @@ def test_show_more_link_then_a_pager_without_links_counts_up_the_address(db, sit
 
 
 def test_counting_up_stops_at_the_page_limit_and_the_record_limit(db, site, claude):
-    job, items = run(db, f"{site}/bdswitch", claude, factory=http_only, max_pages=3)
+    job, items = run(db, f"{site}/more-then-pager", claude, factory=http_only, max_pages=3)
     assert titles(items) == SWITCH_ALL[:36] and any("page limit (3)" in m for m in messages(job))
-    job, items = run(db, f"{site}/bdswitch", claude, factory=http_only, max_records=30)
+    job, items = run(db, f"{site}/more-then-pager", claude, factory=http_only, max_records=30)
     assert titles(items) == SWITCH_ALL[:30] and any("record limit (30)" in m for m in messages(job))
 
 
@@ -207,7 +207,7 @@ def test_counting_up_stops_at_the_page_limit_and_the_record_limit(db, site, clau
 def test_when_the_address_is_ignored_the_browser_clicks_the_later_pages_pager(db, site, claude):
     """Counting up shows page 2 again (the server ignores the number), so the browser uses the pager
     on page 2, whose pages arrive as JSON."""
-    job, items = run(db, f"{site}/bdswitchjs", claude)
+    job, items = run(db, f"{site}/more-then-script-pager", claude)
     assert job["status"] == "done", (job["error"], messages(job))
     assert sorted(titles(items), key=lambda t: int(t.split()[-1])) == SWITCH_ALL, messages(job)
     assert any("on page 2" in m for m in messages(job))
