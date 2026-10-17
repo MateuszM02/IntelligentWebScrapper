@@ -117,7 +117,7 @@ fi
 have uv || { echo "uv is not on PATH; open a new terminal and re-run." >&2; exit 1; }
 
 echo "Installing MM-Scraper..."
-uv tool install --force --python 3.12 "$here"
+uv tool install --force --reinstall-package mm-scraper --refresh-package mm-scraper --python 3.12 "$here"
 uv tool update-shell >/dev/null 2>&1 || true
 
 if [ "${MM_SCRAPER_SKIP_BROWSER:-0}" != "1" ]; then

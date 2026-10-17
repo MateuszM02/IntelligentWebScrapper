@@ -37,7 +37,9 @@ The [Claude CLI](https://docs.claude.com/en/docs/claude-code) writes the extract
 new site using your subscription (no API tokens). Without it, pages that already contain
 structured data (JSON-LD), JSON files, PDF tables and sites you have scraped before still work.
 
-**Update:** `git pull` (or download the ZIP again), then run the installer again.
+**Update:** `git pull` (or download the ZIP again), then run the installer again. Check that you have the new
+build with `mm-scraper --version`. If `git pull` says "Already up to date" but `git log -1` doesn't show the latest
+commit, you pulled before it was pushed: pull again.
 
 ## Use
 

@@ -147,7 +147,7 @@ if (-not (Test-Command uv)) {
 }
 
 Write-Host "Installing MM-Scraper..."
-uv tool install --force --python 3.12 "$here"
+uv tool install --force --reinstall-package mm-scraper --refresh-package mm-scraper --python 3.12 "$here"
 if ($LASTEXITCODE -ne 0) { throw "uv tool install failed" }
 uv tool update-shell | Out-Null
 $env:PATH = "$toolBin;$env:PATH"
