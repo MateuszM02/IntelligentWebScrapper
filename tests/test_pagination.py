@@ -6,10 +6,12 @@ from mm_scraper.pagination import (
     PageStyle,
     Paginator,
     apply_style,
+    bump_page_number,
     current_number,
     detect_style,
     explicit_next,
     is_next_label,
+    load_more_link,
 )
 
 
@@ -97,3 +99,49 @@ def test_has_load_more_detects_buttons_but_not_navigation_links():
     assert has_load_more('<div role="button">Zobacz więcej ofert</div>')
     assert not has_load_more('<a href="/more-jobs">Show more</a>')       # a real link leaves the page
     assert not has_load_more('<button>Apply now</button><p>Show more of our story</p>')
+
+
+# ---------------------------------------------------- "show more" controls that are plain links
+BASE = "https://jobs.example/companies/jobs"
+
+
+def test_show_more_link_to_the_next_page_is_found():
+    page = doc('<main><a href="/companies/jobs/s/page,2">Pokaż więcej ofert</a></main>')
+    assert load_more_link(page, BASE) == "https://jobs.example/companies/jobs/s/page,2"
+    cands, authoritative = Paginator().candidates(lxml_html.tostring(page).decode(), BASE)
+    assert authoritative and cands[0].url.endswith("/s/page,2") and "show more" in cands[0].how
+
+
+def test_show_more_link_in_other_languages_and_url_styles():
+    for label, href in (("Show more", "?page=2"), ("Załaduj więcej", "/jobs/strona/2/"), ("Weitere laden", "?offset=50"),
+                        ("Zobacz więcej wyników", "?limit=100"), ("Load more", "/companies/jobs?cursor=abc")):
+        assert load_more_link(doc(f'<a href="{href}">{label}</a>'), BASE), (label, href)
+
+
+def test_show_more_links_that_lead_elsewhere_are_not_followed():
+    for html in (
+        '<a href="/companies/acme-corp">Pokaż więcej</a>',            # a company page, not the next chunk
+        '<a href="https://other.example/jobs?page=2">Pokaż więcej ofert</a>',   # another site
+        '<a href="#">Pokaż więcej ofert</a>', '<a href="javascript:void(0)">Pokaż więcej ofert</a>',
+        '<a href="/companies/jobs/s/page,2" aria-disabled="true">Pokaż więcej ofert</a>',
+        '<a href="/companies/jobs/s/page,2">Contact us</a>',
+        '<button>Pokaż więcej ofert</button>',
+    ):
+        assert load_more_link(doc(html), BASE) is None, html
+
+
+def test_next_link_beats_show_more_link():
+    page = doc('<a href="/companies/jobs?page=9">Pokaż więcej ofert</a><a rel="next" href="/companies/jobs?page=2">2</a>')
+    cands, _ = Paginator().candidates(lxml_html.tostring(page).decode(), BASE)
+    assert cands[0].url.endswith("page=2") and cands[0].how == "next link"
+
+
+def test_bump_page_number_raises_the_page_in_the_address():
+    assert bump_page_number("https://x.example/jobs/s/page,2", 2) == "https://x.example/jobs/s/page,3"
+    assert bump_page_number("https://x.example/jobs?page=2&sort=new", 2) == "https://x.example/jobs?page=3&sort=new"
+    assert bump_page_number("https://x.example/jobs/strona/9/", 9) == "https://x.example/jobs/strona/10/"
+    assert bump_page_number("https://x.example/jobs/p2", 2) == "https://x.example/jobs/p3"
+    # an address that doesn't carry that page number gives nothing to count up
+    assert bump_page_number("https://x.example/jobs/s/page,2", 3) is None
+    assert bump_page_number("https://x.example/jobs/12345-offer-2", 2) is None
+    assert bump_page_number("https://x.example/jobs?offset=50", 50) is None

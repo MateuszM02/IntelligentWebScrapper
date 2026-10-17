@@ -62,6 +62,7 @@ class ProgressiveInfo:
     pager: bool = False
     items: int = 0
     report: dict | None = None
+    follow: dict | None = None      # {"url", "text"}: a "show more" LINK whose click changed nothing
 
 
 def read_progressive_info(page_html: str) -> ProgressiveInfo:
@@ -71,16 +72,19 @@ def read_progressive_info(page_html: str) -> ProgressiveInfo:
         m = re.search(rf'data-mm-{name}="(\d+)"', head)
         return m.group(1) if m else "0"
 
-    report = None
-    m = re.search(r'data-mm-report="([^"]*)"', page_html)
-    if m:
+    def json_attr(name: str) -> dict | None:
+        m = re.search(rf'data-mm-{name}="([^"]*)"', page_html)
+        if not m:
+            return None
         try:
-            report = json.loads(html_lib.unescape(m.group(1)))
+            value = json.loads(html_lib.unescape(m.group(1)))
         except ValueError:
-            report = None
+            return None
+        return value if isinstance(value, dict) else None
+
     return ProgressiveInfo(
         clicks=int(attr("clicks")), pages=max(1, int(attr("pages"))), pager=attr("pager") == "1",
-        items=int(attr("items")), report=report,
+        items=int(attr("items")), report=json_attr("report"), follow=json_attr("follow"),
     )
 
 
@@ -158,7 +162,11 @@ class HttpFetcher:
 # or the time budget is spent. Each round it (1) clicks a "show more" / "Rozwiń" button, else
 # (2) clicks the next entry of a pager that has no links (buttons / <li>), and (3) scrolls down.
 # Every item seen is copied, so lists that replace or virtualise their content lose nothing; at the
-# end the copies are put back into the page. __CFG__ is replaced by a JSON object.
+# end the copies are put back into the page. A cookie banner is dismissed first, and buttons are
+# pressed the way a mouse does (pointer events, then the click). A "show more" LINK whose click
+# changes nothing (the page expects a real navigation, e.g. a pre-rendered page served to crawlers)
+# is reported back in data-mm-follow so the caller can fetch that address itself.
+# __CFG__ is replaced by a JSON object.
 PROGRESSIVE_JS = r"""
 const cfg = __CFG__;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -274,11 +282,41 @@ const textOf = (el) => norm(el.innerText || el.value || el.getAttribute('aria-la
 // themselves; for the rest this guard cancels the navigation, which would destroy the script.
 let clicking = false;
 document.addEventListener('click', (e) => { if (clicking && !e.defaultPrevented) e.preventDefault(); });
+const fire = (target, Type, type, r) => {
+  try {
+    target.dispatchEvent(new Type(type, {
+      bubbles: true, cancelable: true, composed: true, view: window, button: 0,
+      buttons: /down$/.test(type) ? 1 : 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+      pointerId: 1, pointerType: 'mouse', isPrimary: true,
+    }));
+  } catch (e) { /* an engine without this event type */ }
+};
 const press = (el) => {
   const target = el.querySelector('a, button') || el;
   target.scrollIntoView({ block: 'center' });
+  const r = target.getBoundingClientRect();
   clicking = true;
-  try { target.click(); } finally { clicking = false; }
+  try {
+    // what a real mouse does before the click: some widgets listen to pointer events only
+    for (const t of ['pointerover', 'pointerenter']) fire(target, PointerEvent, t, r);
+    for (const t of ['mouseover', 'mouseenter']) fire(target, MouseEvent, t, r);
+    fire(target, PointerEvent, 'pointerdown', r); fire(target, MouseEvent, 'mousedown', r);
+    fire(target, PointerEvent, 'pointerup', r); fire(target, MouseEvent, 'mouseup', r);
+    target.click();
+  } finally { clicking = false; }
+};
+// The address a control would navigate to (same site, not this very page), or ''.
+const linkOf = (el) => {
+  const a = el.closest ? (el.closest('a[href]') || el.querySelector('a[href]')) : null;
+  if (!a) return '';
+  const raw = a.getAttribute('href') || '';
+  if (!raw || raw.startsWith('#') || /^(javascript|mailto|tel):/i.test(raw)) return '';
+  try {
+    const u = new URL(a.href, location.href), here = new URL(location.href);
+    if (!/^https?:$/.test(u.protocol) || u.origin !== here.origin) return '';
+    u.hash = ''; here.hash = '';
+    return u.href === here.href ? '' : u.href;
+  } catch (e) { return ''; }
 };
 const isDisabled = (el) => {
   for (let node = el, i = 0; node && i < 3; node = node.parentElement, i++) {
@@ -366,9 +404,45 @@ const isNext = (el) => {
   return !text && /(^|[\s_-])(next|nast)/i.test(String(el.className || ''));
 };
 
+// ---------------------------------------------------------------- cookie banner
+// Some pages keep their buttons inert (or covered) until the cookie question is answered.
+// "Reject / only necessary" is preferred; otherwise "accept". Only buttons inside a banner count.
+const REJECT = /^(odrzu[ćc](\s+wszystkie)?|tylko\s+(niezb[ęe]dne|wymagane|konieczne)|reject(\s+all)?|decline(\s+all)?|deny|(use\s+)?(only\s+)?(necessary|essential)(\s+only)?|refuse|ablehnen|refuser|rechazar)\s*$/i;
+const ACCEPT = /^(akceptuj[ęe]?(\s+(wszystkie|wszystko))?(\s+cookies?)?|zaakceptuj(\s+wszystkie)?|zgadzam\s+si[ęe]|przyjmuj[ęe]|rozumiem|accept(\s+all)?(\s+cookies?)?|allow(\s+all)?(\s+cookies?)?|i\s+agree|got\s+it|ok|alle\s+akzeptieren|accepter|aceptar)\s*$/i;
+const COOKIE_WORDS = /cookie|ciasteczk|consent|zgod[ay]|privacy|prywatno|rodo|gdpr/i;
+const inBanner = (el) => {
+  let wordy = false, floating = false;
+  for (let n = el, i = 0; n && n !== document.body && i < 9; n = n.parentElement, i++) {
+    const sig = (n.id || '') + ' ' + String(n.className || '') + ' ' + (n.getAttribute('aria-label') || '');
+    if (COOKIE_WORDS.test(sig) || (n.innerText && n.innerText.length < 4000 && /cookie|ciasteczk/i.test(n.innerText))) wordy = true;
+    const pos = getComputedStyle(n).position;
+    if (pos === 'fixed' || pos === 'sticky' || n.getAttribute('role') === 'dialog' || n.tagName === 'DIALOG') floating = true;
+  }
+  return wordy && floating;
+};
+const dismissConsent = async () => {
+  const buttons = Array.from(document.querySelectorAll('button, [role=button], a, input[type=button], input[type=submit]'))
+    .filter((el) => visible(el) && textOf(el).length <= 40 && inBanner(el));
+  const choice = buttons.find((b) => REJECT.test(textOf(b))) || buttons.find((b) => ACCEPT.test(textOf(b)));
+  if (!choice) return '';
+  const label = textOf(choice);
+  clicking = true;
+  try { choice.click(); } finally { clicking = false; }
+  await sleep(500);
+  return label;
+};
+
 // ---------------------------------------------------------------- main loop
 let stable = 0, clicks = 0, rounds = 0, viewed = 1, pagerUsed = false;
+let lastMore = null, follow = null, idleClicks = 0, linkIdle = 0;
+let consent = '';
+try { consent = await dismissConsent(); } catch (e) { /* never let the banner logic stop the run */ }
+await sleep(Math.min(cfg.pause, 600));              // let the page finish starting up before the first click
 harvest();
+let prevTotal = seen.size, prevCaptured = 0;
+const startTotal = seen.size;
+const startText = (document.body.textContent || '').length;
+let prevText = startText;
 const enough = () => {
   const limit = cfg.target || (pagerUsed ? Infinity : cfg.auto);
   return limit && seen.size >= limit;
@@ -381,9 +455,11 @@ for (; rounds < cfg.rounds; rounds++) {
   const known = seen.size;
   let acted = false;
   const more = findMore();
+  let usedMore = false;
   if (more) {
+    lastMore = { text: textOf(more).slice(0, 60), tag: more.tagName.toLowerCase(), href: linkOf(more), html: more.outerHTML.slice(0, 240) };
     press(more);
-    clicks++; acted = true;
+    clicks++; acted = true; usedMore = true;
   } else if (viewed < cfg.maxPages) {
     const pager = findPager(viewed);
     if (pager) {
@@ -402,8 +478,22 @@ for (; rounds < cfg.rounds; rounds++) {
     if (pagerUsed && acted) viewed--;                         // the click changed nothing: not a new page
     if (++stable >= 3) break;
   } else { stable = 0; }
+  const textNow = (document.body.textContent || '').length;
+  if (usedMore) {
+    // A click is productive when it brought new items, a JSON answer or a good amount of new text (new
+    // items may land outside the list we are watching). Otherwise, for a LINK, the page expects a real
+    // navigation (or its script is not running): give the address back instead of clicking in vain.
+    const productive = seen.size > prevTotal || captured.length > prevCaptured || textNow - prevText > 200;
+    if (productive) { idleClicks = 0; linkIdle = 0; }
+    else { idleClicks++; if (lastMore.href) linkIdle++; }
+    if (lastMore.href && linkIdle >= 2) { follow = lastMore; break; }
+    if (idleClicks >= 12) break;
+  }
+  prevTotal = seen.size; prevCaptured = captured.length; prevText = textNow;
 }
 harvest();
+if (!follow && lastMore && lastMore.href && seen.size === startTotal) follow = lastMore;
+const endText = (document.body.textContent || '').length;      // before copied items are put back
 
 // Hand the page back with every item present: put items that scrolled / paged away back into the list.
 const live = new Map(items().map((el) => [itemKey(el), el]));
@@ -434,9 +524,11 @@ const describe = () => {
     items: list.length, selector: cfg.item || (guessed ? guessed.key.slice(0, 80) : ''),
     firstItem: first ? norm(first.innerText).slice(0, 80) : '',
     json: captured.length, controls: Array.from(new Set(controls)).slice(0, 45),
+    more: lastMore, consent: consent, textGrowth: endText - startText,
   };
 };
 try { document.body.setAttribute('data-mm-report', JSON.stringify(describe())); } catch (e) { /* ignore */ }
+if (follow) document.body.setAttribute('data-mm-follow', JSON.stringify({ url: follow.href, text: follow.text }));
 document.body.setAttribute('data-mm-rounds', String(rounds));
 document.body.setAttribute('data-mm-clicks', String(clicks));
 document.body.setAttribute('data-mm-pages', String(viewed));

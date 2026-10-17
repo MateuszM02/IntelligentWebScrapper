@@ -12,6 +12,8 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
+import bulldog_sites
+
 GOOD_SCHEMA = {
     "item_selector": "div.job",
     "fields": [
@@ -405,6 +407,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(JS_APP_PAGE)
         elif path == "/shell":
             self._send(SHELL_PAGE)
+        elif (replica := bulldog_sites.route(path, query, dict(self.headers))) is not None:
+            self._send(replica[0], status=replica[2] if len(replica) > 2 else 200, ctype=replica[1])
         elif path == "/missing":
             self._send("nope", status=404)
         else:

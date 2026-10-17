@@ -48,6 +48,8 @@ class Settings:
     # When a site has no pages ("show more" button / infinite scroll) and the user set no
     # record limit, stop after this many records.
     progressive_records: int = 200
+    # True when MM_SCRAPER_PROGRESSIVE_RECORDS is set: then that number is never raised for big --max-pages.
+    progressive_records_explicit: bool = False
     # Pause between scroll / "show more" rounds in the browser (slow sites need more).
     scroll_pause_ms: int = 1200
     user_agent: str = DEFAULT_UA
@@ -64,6 +66,7 @@ def get_settings() -> Settings:
         claude_timeout_s=int(env("MM_SCRAPER_CLAUDE_TIMEOUT", "300")),
         delay_s=float(env("MM_SCRAPER_DELAY", "1.5")),
         progressive_records=int(env("MM_SCRAPER_PROGRESSIVE_RECORDS", "200")),
+        progressive_records_explicit="MM_SCRAPER_PROGRESSIVE_RECORDS" in os.environ,
         scroll_pause_ms=int(env("MM_SCRAPER_SCROLL_PAUSE_MS", "1200")),
         user_agent=env("MM_SCRAPER_UA", DEFAULT_UA),
     )

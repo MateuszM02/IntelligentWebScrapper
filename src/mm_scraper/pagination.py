@@ -7,6 +7,10 @@ Signals, strongest first:
 4. numbered page links (1 2 3 ...): the URL pattern is learned from them (?page=2, ?pn=2, /page/2),
 5. as a last resort the usual query parameters are tried one by one ("guessing").
 
+A "Show more" / "Pokaż więcej ofert" control that is a real link (<a href="/jobs/page,2">) is a
+next-page link too (signal 3b). Sites that serve crawlers plain pre-rendered HTML have no JavaScript
+to run a button, only that link.
+
 Whether a guess or a detected pattern really leads somewhere is decided by the caller: a page
 that adds no new items ends the crawl.
 """
@@ -28,6 +32,13 @@ WORD_NEXT = re.compile(
 LABEL_NEXT = re.compile(r"\b(next|następn\w*|dalej|nächste|suivant\w*|siguiente)\b", re.I)
 LABEL_PAGE_NUMBER = re.compile(r"(?:page|strona|seite|str\.?)\s*(\d+)", re.I)
 GUESS_PARAMS = ("page", "pn", "p", "pageNumber", "strona")
+# A link that continues a list names a page / offset / cursor somewhere in its address
+# (?page=2, /page,2, /strona/2, ?offset=50, ?after=abc ...). Links to other things don't.
+PAGING_HINT = re.compile(
+    r"(?:^|[/?&,;=_.-])(?:page|pages|pagina|pg|pn|p|strona|str|seite|offset|start|skip|from|cursor|after|more|wiecej|limit)"
+    r"(?:$|[/?&,;=_.\d-])",
+    re.I,
+)
 # Same phrases the browser script looks for (keep in sync with PROGRESSIVE_JS in fetch.py).
 LOAD_MORE = re.compile(
     r"(show|load|see|view|display)\s+(more|next|all)|more\s+(jobs|offers|results|items|products|listings)"
@@ -113,6 +124,53 @@ def has_load_more(page_html: str) -> bool:
             continue
         return True
     return False
+
+
+def _continues_list(url: str, here: str) -> bool:
+    """Does `url` look like the next chunk of the list at `here` (not some unrelated page)?"""
+    a, b = urlparse(url), urlparse(here)
+    if _norm_path(a.path) == _norm_path(b.path):
+        return True                                   # only the query differs: ?page=2, ?limit=100
+    return bool(PAGING_HINT.search(a.path + "?" + a.query))
+
+
+def load_more_link(doc, base_url: str) -> str | None:
+    """A "Show more" style control that is an ordinary link to the next chunk of the list."""
+    here = _no_fragment(base_url)
+    for el in doc.iter("a"):
+        if _disabled(el):
+            continue
+        text = " ".join((el.text_content() or el.get("aria-label") or el.get("title") or "").split())
+        if not text or len(text) > 60 or not LOAD_MORE.search(text):
+            continue
+        url = _usable(el, base_url)
+        if url and url != here and _continues_list(url, here):
+            return url
+    return None
+
+
+_PAGE_KEYS = re.compile(r"^(page|pagenumber|pagina|pg|pn|p|strona|str|seite|pageno|page_no)$", re.I)
+_PATH_NUMBER = re.compile(r"((?:page|pages|pagina|pg|pn|p|strona|str|seite)[/,=_.-]?)(\d+)(?=$|[/?&,;])", re.I)
+
+
+def bump_page_number(url: str, current: int) -> str | None:
+    """`url` is page `current` of a list: the same address one page further, or None.
+
+    /jobs/s/page,2 -> /jobs/s/page,3    ?page=2 -> ?page=3    /strona/2/ -> /strona/3/
+    Used when a page names no "next" link itself but the address of the page before it showed the pattern.
+    """
+    parsed = urlparse(url)
+    pairs = parse_qsl(parsed.query, keep_blank_values=True)
+    for i, (key, value) in enumerate(pairs):
+        if _PAGE_KEYS.match(key) and value == str(current):
+            pairs[i] = (key, str(current + 1))
+            return urlunparse(parsed._replace(query=urlencode(pairs), fragment=""))
+    hits = [m for m in _PATH_NUMBER.finditer(parsed.path) if int(m.group(2)) == current]
+    if hits:
+        m = hits[-1]
+        path = parsed.path[: m.start(2)] + str(current + 1) + parsed.path[m.end(2):]
+        return urlunparse(parsed._replace(path=path, fragment=""))
+    return None
 
 
 def explicit_next(doc, base_url: str, schema: dict | None) -> str | None:
@@ -229,6 +287,9 @@ class Paginator:
         link = explicit_next(doc, url, self.schema)
         if link:
             return [Candidate(link, "next link")], True
+        link = load_more_link(doc, url)
+        if link:
+            return [Candidate(link, "'show more' link")], True
         style = self.style or detect_style(doc, url)
         if style:
             nxt = apply_style(style, url, current_number(style, url) + 1)

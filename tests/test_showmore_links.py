@@ -1,0 +1,181 @@
+"""bulldogjob.pl-style "Pokaż więcej ofert" controls, every plausible way they can work.
+
+The replicas live in bulldog_sites.py. Each one holds 48 offers in 4 pages of 12. Real bulldogjob.pl
+printed `3 clicks ... 50 records now (was 50)` and loaded nothing: its control did not react to a
+scripted click. The cases below make sure that however such a control works, all pages are read, and
+that a control that really does nothing is reported clearly instead of wiping or inventing results.
+"""
+from __future__ import annotations
+
+import dataclasses
+import os
+
+import pytest
+
+from mm_scraper.config import get_settings
+from mm_scraper.fetch import HttpFetcher
+from mm_scraper.pipeline import Pipeline, ScrapeOptions
+from mm_scraper.schema import normalize_schema
+from mm_scraper.server import _browser_status
+
+REQUIRED = os.environ.get("MM_SCRAPER_REQUIRE_BROWSER") == "1"
+needs_browser = pytest.mark.skipif(
+    not REQUIRED and not _browser_status()["ok"], reason="Chromium not installed"
+)
+
+ALL = [f"Senior Murex Specialist {n}" for n in range(1, 49)]
+FIRST_PAGE = ALL[:12]
+
+# What Claude would write for the offer cards (the tests never call a model).
+CARD_SCHEMA = {
+    "item_selector": "a.JobListItem_item__fYh8y",
+    "fields": [
+        {"name": "title", "selector": "h3", "type": "text"},
+        {"name": "company", "selector": "span", "type": "text"},
+        {"name": "url", "selector": "", "type": "attr", "attr": "href"},
+    ],
+    "next_page": None,
+}
+
+
+class Claude:
+    """Stands in for the schema generator and counts how often the model would have been asked."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __call__(self, url, html, feedback):
+        self.calls += 1
+        return normalize_schema(CARD_SCHEMA)
+
+
+@pytest.fixture()
+def claude():
+    return Claude()
+
+
+@pytest.fixture(autouse=True)
+def quick(monkeypatch):
+    monkeypatch.setenv("MM_SCRAPER_SCROLL_PAUSE_MS", "300")
+    monkeypatch.setenv("MM_SCRAPER_DELAY", "0")
+
+
+def run(db, url, claude, factory=None, settings=None, **kw):
+    opts = ScrapeOptions(url=url, respect_robots=False, **kw)
+    job_id = db.create_job(url, opts.to_json())
+    extra = {"fetcher_factory": factory} if factory else {}
+    Pipeline(db, settings or get_settings(), schema_generator=claude, sleep=lambda s: None, **extra).run(job_id, opts)
+    return db.get_job(job_id), db.get_items(job_id)
+
+
+def titles(items):
+    return [i["title"] for i in items]
+
+
+def messages(job):
+    return [e["msg"] for e in job["log"]]
+
+
+def http_only(tier, settings):
+    if tier == "browser":
+        raise AssertionError("a plain link needs no browser")
+    return HttpFetcher(settings)
+
+
+# ---------------------------------------------------- a plain link: no browser needed at all
+def test_plain_show_more_link_is_followed_over_http(db, site, claude):
+    job, items = run(db, f"{site}/bdlink", claude, factory=http_only, max_pages=10)
+    assert job["status"] == "done", (job["error"], messages(job))
+    assert titles(items) == ALL, messages(job)
+    assert claude.calls == 0
+    assert any("'show more' link" in m for m in messages(job))
+
+
+def test_show_more_link_respects_max_pages(db, site, claude):
+    job, items = run(db, f"{site}/bdlink", claude, factory=http_only, max_pages=2)
+    assert job["status"] == "done", job["error"]
+    assert titles(items) == ALL[:24], messages(job)
+    assert any("page limit (2)" in m for m in messages(job))
+
+
+def test_show_more_link_respects_max_records(db, site, claude):
+    job, items = run(db, f"{site}/bdlink", claude, factory=http_only, max_pages=10, max_records=30)
+    assert job["status"] == "done", job["error"]
+    assert titles(items) == ALL[:30], messages(job)
+
+
+# ---------------------------------------------------- the browser pass
+@needs_browser
+def test_pages_that_refuse_plain_http_are_fetched_with_the_browser(db, site, claude):
+    """Page 1 came over plain HTTP, but the pages behind the link answer 403 to scripts."""
+    job, items = run(db, f"{site}/bdblocked", claude, max_pages=10)
+    assert job["status"] == "done", (job["error"], messages(job))
+    assert titles(items) == ALL, messages(job)
+    log = messages(job)
+    assert any("403" in m for m in log) and any("trying the browser" in m for m in log)
+    assert sum("403" in m for m in log) == 1                    # refused once, then the browser is used throughout
+
+
+@needs_browser
+def test_link_added_by_script_is_followed_when_clicking_it_does_nothing(db, site, claude):
+    """Nothing in the HTML names a next page; the browser finds the link, its click changes nothing,
+    so its address is opened, and the pages after it are found by counting up the page number."""
+    job, items = run(db, f"{site}/bdclientlink", claude, max_pages=10)
+    assert job["status"] == "done", (job["error"], messages(job))
+    assert titles(items) == ALL, messages(job)
+    assert claude.calls == 0                                 # nothing grew in the browser: no schema needed
+    assert any("changed nothing, but it is a link" in m for m in messages(job))
+    assert job["method"] == "embedded-json+links"
+
+
+@needs_browser
+def test_button_that_reacts_to_pointer_events_only(db, site, claude):
+    job, items = run(db, f"{site}/bdbutton", claude, max_pages=10)
+    assert job["status"] == "done", (job["error"], messages(job))
+    assert titles(items) == ALL, messages(job)
+
+
+@needs_browser
+def test_button_that_is_dead_until_the_cookie_banner_is_answered(db, site, claude):
+    job, items = run(db, f"{site}/bdconsent", claude, max_pages=10)
+    assert job["status"] == "done", (job["error"], messages(job))
+    assert titles(items) == ALL, messages(job)
+    assert any("cookie banner" in m for m in messages(job))
+
+
+@needs_browser
+def test_link_handled_by_script_that_loads_into_a_new_container(db, site, claude):
+    """The watched list never grows, but every batch arrives as JSON, which is copied."""
+    job, items = run(db, f"{site}/bdrouter", claude, max_pages=10)
+    assert job["status"] == "done", (job["error"], messages(job))
+    assert titles(items) == ALL, messages(job)
+    assert claude.calls == 0
+
+
+@needs_browser
+def test_control_that_does_nothing_keeps_page_one_and_says_what_it_is(db, site, claude):
+    job, items = run(db, f"{site}/bdinert", claude, max_pages=10)
+    assert job["status"] == "done", (job["error"], messages(job))
+    assert titles(items) == FIRST_PAGE, messages(job)                       # nothing lost, nothing invented
+    assert claude.calls == 0                                 # and no pointless call to Claude
+    log = " ".join(messages(job))
+    assert "Nothing more could be loaded" in log
+    assert "<button" in log and "Pokaż więcej ofert" in log   # the log names the control that did not respond
+    assert job["method"] == "embedded-json"                  # not mislabelled "schema-new+scroll"
+
+
+@needs_browser
+def test_max_pages_raises_the_record_cap_for_show_more_sites(db, site, claude):
+    """One page = one batch: 10 pages of 12 offers is up to 120 records, however small the default cap is."""
+    settings = dataclasses.replace(get_settings(), progressive_records=20, progressive_records_explicit=False)
+    job, items = run(db, f"{site}/bdbutton", claude, settings=settings, max_pages=10)
+    assert job["status"] == "done", (job["error"], messages(job))
+    assert titles(items) == ALL, messages(job)
+
+
+@needs_browser
+def test_an_explicit_record_limit_is_never_raised(db, site, claude):
+    settings = dataclasses.replace(get_settings(), progressive_records=20, progressive_records_explicit=True)
+    job, items = run(db, f"{site}/bdbutton", claude, settings=settings, max_pages=10)
+    assert job["status"] == "done", (job["error"], messages(job))
+    assert titles(items) == ALL[:20], messages(job)

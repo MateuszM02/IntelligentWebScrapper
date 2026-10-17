@@ -45,7 +45,7 @@ from .localfiles import (
     rows_from_json_file,
     tables_to_rows,
 )
-from .pagination import Paginator, has_load_more
+from .pagination import Paginator, bump_page_number, has_load_more
 from .schema import SchemaError, apply_schema, quality
 from .sources import HTML_EXT, MHTML_EXT, SUPPORTED_EXT, TEXT_EXT, Source, list_dir_files, resolve_source
 from .structured import extract_structured, rows_from_captured
@@ -278,17 +278,14 @@ class Pipeline:
             for cand in candidates:
                 visited.add(cand.url)
                 self._sleep(self.settings.delay_s)
-                try:
-                    log(f"Fetching page {pages + 1} ({cand.how})…")
-                    page = fetcher.fetch(cand.url)
-                except FetchError as exc:
-                    log(f"Page {pages + 1}: {exc}")
-                    if authoritative:
-                        break
-                    continue
-                added = collector.add(self._rows_for(page, extraction))
+                log(f"Fetching page {pages + 1} ({cand.how})…")
+                # A page the site itself links to is worth a second try in the browser; blind guesses are not.
+                page, added = self._fetch_rows(cand.url, fetcher, fetchers, extraction, collector, pages + 1, log, authoritative)
+                if page is not None and added and page.tier == "browser" and fetcher.tier != "browser":
+                    fetcher = self._fetcher("browser", fetchers)      # plain HTTP is refused: stay in the browser
                 if added == 0:
-                    log(f"Page {pages + 1}: no new items.")
+                    if page is not None:
+                        log(f"Page {pages + 1}: no new items.")
                     if authoritative:
                         break
                     continue
@@ -309,9 +306,9 @@ class Pipeline:
         only_first_page_wanted = max_pages == 1 and opts.max_records is None
         may_have_more = bool(opts.max_records) or collector.total >= MIN_LIST_FOR_SCROLL or has_load_more(first_page.html)
         if pages == 1 and not collector.full and not only_first_page_wanted and may_have_more:
-            more = self._load_more(opts, key, first_page, extraction, fetchers, log, collector)
+            more = self._load_more(opts, key, first_page, extraction, fetchers, log, collector, used_tier)
             if more:
-                method = f"{more}+scroll"
+                method = more
         return method
 
     def _load_more(
@@ -323,11 +320,15 @@ class Pipeline:
         fetchers: dict[str, Fetcher],
         log: Callable[[str], None],
         collector: Collector,
+        used_tier: str = "http",
     ) -> str | None:
         """Re-open page 1 in the browser, click 'show more' / scroll, and re-extract."""
         target = opts.max_records or 0
-        auto = self.settings.progressive_records
         max_pages = max(1, min(opts.max_pages, self.settings.max_pages_cap))
+        auto = self.settings.progressive_records
+        if not self.settings.progressive_records_explicit:
+            # One "page" = one batch: --max-pages 10 on a site that adds 50 offers per click means ~500.
+            auto = max(auto, len(extraction.rows) * max_pages)
         log("No further pages found; checking for a 'show more' button, a button pager or infinite scroll…")
         try:
             browser = self._fetcher("browser", fetchers)
@@ -353,6 +354,12 @@ class Pipeline:
             return None
 
         info = read_progressive_info(page.html)
+        before = collector.total
+        report = info.report or {}
+        # Did the page really get bigger? (items found, or a good amount of new text)
+        grew = info.items > before or report.get("textGrowth", 0) > 1500 or bool(report.get("json"))
+        if report.get("consent"):
+            log(f"Answered the cookie banner ('{report['consent']}').")
         if extraction.schema:
             rows, method, schema = apply_schema(page.html, extraction.schema, page.url), extraction.method, None
         else:
@@ -366,7 +373,7 @@ class Pipeline:
                 rows = list(merged.values())
                 method = extraction.method
                 log(f"The page's own data requests returned {len(captured)} records ({len(rows)} with the first batch).")
-            if len(rows) <= collector.total:
+            if len(rows) <= collector.total and grew:         # no point asking Claude about a page that did not grow
                 grown = self._extract(key, page, opts, True, log, use_structured=False)
                 if grown and len(grown.rows) > len(rows):
                     rows = grown.rows
@@ -375,25 +382,125 @@ class Pipeline:
         self._log_progressive_report(info, len(rows), collector.total, log)
         if collector.limit is None and not info.pager:
             collector.limit = auto          # no pages to count: the record cap is the only limit
-        collector.replace(rows)
+        if len(rows) > collector.total:
+            collector.replace(rows)         # the grown page lists everything, first batch included
+        elif rows:
+            collector.add(rows)             # never throw away what page 1 gave us
         if schema:
             self.db.save_schema(key, schema)
-        if info.pager:
+
+        # The control is a plain LINK and clicking it did nothing (a page without working JavaScript,
+        # e.g. a pre-rendered page served to crawlers): open its address ourselves, page after page.
+        if collector.total <= before and info.follow and not collector.full:
+            if self._follow_more_links(info.follow, first_page, extraction, fetchers, used_tier, log, collector, max_pages):
+                return f"{extraction.method}+links"
+
+        if collector.total <= before:
+            log(
+                f"Nothing more could be loaded: still {collector.total} items. The page's 'show more' control or "
+                "pager did not respond to clicks; the details above show what it is."
+            )
+            return None
+        elif info.pager:
             log(f"Loaded {collector.total} items by clicking through {info.pages} pages of the pager.")
         else:
             log(f"Loaded {collector.total} items by clicking 'show more' / scrolling.")
         if collector.full:
             log(f"Reached the record limit ({collector.limit}).")
-        return method
+        return f"{method}+scroll"
+
+    def _fetch_rows(
+        self,
+        url: str,
+        fetcher: Fetcher,
+        fetchers: dict[str, Fetcher],
+        extraction: _Extraction,
+        collector: Collector,
+        number: int,
+        log: Callable[[str], None],
+        retry_in_browser: bool,
+    ) -> tuple[Page | None, int]:
+        """Fetch one more page and add its records: (page or None if it failed, how many were new).
+
+        When the plain-HTTP fetch fails in a way a browser might get past (blocked, server hiccup) or
+        shows nothing new (the records may need JavaScript), the browser tier tries once more.
+        """
+        page: Page | None = None
+        added = 0
+        tiers: list[Fetcher | None] = [fetcher]
+        if retry_in_browser and fetcher.tier == "http":
+            tiers.append(None)                        # None = the browser, created only if needed
+        for index, current in enumerate(tiers):
+            try:
+                if current is None:
+                    current = self._fetcher("browser", fetchers)
+                    log(f"Page {number}: trying the browser for it.")
+                page = current.fetch(url)
+            except BrowserUnavailable:
+                break
+            except FetchError as exc:
+                log(f"Page {number}: {exc}")
+                if index == 0 and exc.browser_may_help:
+                    continue
+                break
+            added = collector.add(self._rows_for(page, extraction))
+            if added:
+                break
+        return page, added
+
+    def _follow_more_links(
+        self,
+        follow: dict[str, Any],
+        first_page: Page,
+        extraction: _Extraction,
+        fetchers: dict[str, Fetcher],
+        used_tier: str,
+        log: Callable[[str], None],
+        collector: Collector,
+        max_pages: int,
+    ) -> bool:
+        """Open the address behind a 'show more' link, then the one after it, until nothing new appears."""
+        url, label = follow.get("url") or "", follow.get("text") or "show more"
+        log(f"Clicking '{label}' changed nothing, but it is a link: opening {url} instead.")
+        paginator = Paginator(extraction.schema)
+        fetcher = self._fetcher(used_tier, fetchers)
+        visited = {first_page.url}
+        pages, moved = 1, False
+        while url and pages < max_pages and not collector.full and url not in visited:
+            visited.add(url)
+            self._sleep(self.settings.delay_s)
+            log(f"Fetching page {pages + 1} (the '{label}' link)…")
+            page, added = self._fetch_rows(url, fetcher, fetchers, extraction, collector, pages + 1, log, True)
+            if page is not None and added and page.tier == "browser" and fetcher.tier != "browser":
+                fetcher = self._fetcher("browser", fetchers)
+            if added == 0:
+                if page is not None:
+                    log(f"Page {pages + 1}: no new items.")
+                break
+            pages, moved = pages + 1, True
+            log(f"Page {pages}: {added} new items.")
+            candidates, authoritative = paginator.candidates(page.html, page.url)
+            # the page's own next link, else the same address with the page number raised
+            url = candidates[0].url if candidates and authoritative else (bump_page_number(page.url, pages) or "")
+        if collector.full:
+            log(f"Reached the record limit ({collector.limit}).")
+        elif pages >= max_pages and pages > 1:
+            log(f"Stopped at the page limit ({max_pages}).")
+        return moved
 
     @staticmethod
     def _log_progressive_report(info: Any, rows: int, before: int, log: Callable[[str], None]) -> None:
         rep = info.report or {}
+        found = f"{rows} records now (was {before})" if rows else f"no new records (page 1 had {before})"
         log(
             f"Browser pass: {info.clicks} clicks, {info.pages} page(s), list of {rep.get('items', '?')} items "
-            f"[{rep.get('selector', '')}], {rep.get('json', 0)} JSON responses copied; {rows} records now (was {before})."
+            f"[{rep.get('selector', '')}], {rep.get('json', 0)} JSON responses copied; {found}."
         )
         if rows <= before:
+            more = rep.get("more")
+            if more:
+                where = f" href={more['href']}" if more.get("href") else ""
+                log(f"Control pressed {info.clicks}x: <{more.get('tag')}{where}> '{more.get('text')}'. HTML: {more.get('html')}")
             if rep.get("firstItem"):
                 log(f"First item seen: {rep['firstItem']!r}")
             if rep.get("controls"):

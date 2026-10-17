@@ -76,9 +76,17 @@ Lists come in four shapes and all are handled:
 - **A pager without addresses** (buttons or list items "1 2 3 … 12" and an arrow, as on
   bulldogjob.pl): the headless browser clicks the next number / arrow, page after page, up to
   *Max pages*. Links that only the page's own JavaScript honours are clicked the same way.
+- **"Show more" / "Pokaż więcej ofert" as a link** (`<a href=".../page,2">`, as on bulldogjob.pl; sites
+  often serve crawlers such a plain pre-rendered page): the link is followed like any "next" link, page
+  after page, over plain HTTP. If the link only appears in the browser and clicking it changes nothing,
+  its address is opened instead and the page number in it is counted up. Pages that refuse plain HTTP
+  are fetched with the browser. *Max pages* limits this.
 - **"Show more" / "Rozwiń" buttons and endless scroll**: the browser clicks the button (in
   English, Polish, German, French and Spanish) and scrolls until nothing new appears. Without a
-  *Max records* value it stops at 200 records (`MM_SCRAPER_PROGRESSIVE_RECORDS`).
+  *Max records* value it stops at 200 records (`MM_SCRAPER_PROGRESSIVE_RECORDS`); a larger *Max pages*
+  raises that to *first batch × Max pages* (one page = one batch), unless you set the variable yourself.
+  A cookie banner is answered first ("reject / only necessary" if offered, else "accept"), because some
+  pages keep their buttons inert until then, and buttons are pressed like a mouse does.
 - **Lists that drop old items while you scroll** (virtualised lists): every item is copied when
   it is first seen, so nothing is lost.
 - **Max records** is a hard cap for every kind of site (the result is trimmed to it, and no
@@ -95,6 +103,19 @@ Lists come in four shapes and all are handled:
 | `.json` | The list of records inside is used directly. |
 | `.txt` / `.md` | Claude finds the repeated records in the text. |
 | a folder | Every supported file in it (not sub-folders, up to 200), with a `source_file` column. |
+
+### When a site still loads only the first batch
+
+The log says what the browser did. Look for these lines:
+
+```
+Browser pass: 3 clicks, 1 page(s), list of 50 items [...], 0 JSON responses copied; no new records (page 1 had 50).
+Control pressed 3x: <a href=https://.../page,2> 'Pokaż więcej ofert'. HTML: <a class="..." href="...">...
+Nothing more could be loaded: still 50 items. The page's 'show more' control or pager did not respond to clicks...
+```
+
+The second line names the control that was pressed (tag, address and its HTML), which is what is needed
+to teach the scraper another kind of control. Claude is not asked for a schema when the page did not grow.
 
 ## How it works
 
