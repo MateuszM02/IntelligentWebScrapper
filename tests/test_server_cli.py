@@ -30,7 +30,7 @@ def test_full_flow_through_api(db, site, fake_claude):
         assert "MM-Scraper" in c.get("/").text
         health = c.get("/api/health").json()
         assert health["claude_cli"]["ok"] is True
-        r = c.post("/api/jobs", json={"url": f"{site}/jobs", "max_pages": 2})
+        r = c.post("/api/jobs", json={"url": f"{site}/jobs", "max_records": 100, "max_pages": 2})
         job = wait_done(c, r.json()["id"])
         assert job["status"] == "done" and len(job["items"]) == 8
         jid = job["id"]
@@ -49,8 +49,10 @@ def test_full_flow_through_api(db, site, fake_claude):
 
 def test_rejects_bad_input(db):
     with client(db) as c:
-        assert c.post("/api/jobs", json={"url": "ftp://x.test"}).status_code == 400
-        assert c.post("/api/jobs", json={"url": "https://x.test", "max_pages": 9999}).status_code == 422
+        assert c.post("/api/jobs", json={"url": "ftp://x.test", "max_records": 10}).status_code == 400
+        assert c.post("/api/jobs", json={"url": "https://x.test", "max_records": 10, "max_pages": 9999}).status_code == 422
+        assert c.post("/api/jobs", json={"url": "https://x.test"}).status_code == 422          # record count is required
+        assert c.post("/api/jobs", json={"url": "https://x.test", "max_records": 0}).status_code == 422
 
 
 def test_blocks_foreign_hosts_and_origins(db):
@@ -72,15 +74,25 @@ def test_stale_jobs_are_closed_on_startup(db):
 
 def test_cli_scrape_writes_file(site, fake_claude, tmp_path, capsys):
     out = tmp_path / "jobs.json"
-    code = main(["scrape", f"{site}/jobs", "--max-pages", "1", "--format", "json", "-o", str(out)])
+    code = main(["scrape", f"{site}/jobs", "-n", "100", "--max-pages", "1", "--format", "json", "-o", str(out)])
     assert code == 0 and out.exists()
     assert "4 items" in capsys.readouterr().out
 
 
 def test_cli_scrape_reports_failure(site, fake_claude, capsys):
     fake_claude.set_mode("fail")
-    assert main(["scrape", f"{site}/jobs"]) == 1
+    assert main(["scrape", f"{site}/jobs", "-n", "10"]) == 1
     assert "Claude CLI" in capsys.readouterr().err
+
+
+def test_cli_scrape_requires_a_record_count(site, capsys):
+    import pytest  # noqa: PLC0415
+
+    for args in ([], ["-n", "0"], ["-n", "lots"], ["-n", "5", "--max-pages", "0"]):
+        with pytest.raises(SystemExit) as exc:
+            main(["scrape", f"{site}/jobs", *args])
+        assert exc.value.code == 2, args
+    assert "--max-records" in capsys.readouterr().err
 
 
 def test_cli_doctor_runs(fake_claude, capsys):

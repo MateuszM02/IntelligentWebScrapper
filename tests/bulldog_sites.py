@@ -14,6 +14,14 @@ way that control may plausibly work is reproduced here and must be handled:
   bdblocked     like bdlink, but pages 2+ answer 403 to anything that is not a real browser
 
 Every page holds 12 offers, there are 4 pages (48 offers), and the server ignores ?page=N like the real one.
+
+The real site then switches mechanism (seen on bulldogjob.pl: the crawl stopped after page 2 of 10):
+page 1 has the "show more" link, page 2 onwards only a numbered pager of BUTTONS (no next link). These
+have 6 pages (72 offers):
+
+  bdswitch      the address of each page (/s/page,N) works, so counting the number up reaches them all
+  bdswitchjs    the server ignores N (any /s/page,N shows page 2); only the button pager works: it loads
+                each page from a JSON API, in the browser
 """
 from __future__ import annotations
 
@@ -23,6 +31,16 @@ import re
 PER, PAGES = 12, 4
 TOTAL = PER * PAGES
 VARIANTS = ("bdlink", "bdclientlink", "bdbutton", "bdconsent", "bdrouter", "bdinert", "bdblocked")
+SWITCH = ("bdswitch", "bdswitchjs")
+SWITCH_PAGES = 6
+
+
+def pages_of(variant: str) -> int:
+    return SWITCH_PAGES if variant in SWITCH else PAGES
+
+
+def jobs_on(page: int) -> list[dict]:
+    return [job(n) for n in range((page - 1) * PER + 1, page * PER + 1)]
 
 
 def job(n: int) -> dict:
@@ -63,8 +81,35 @@ CARD_JS = (
 )
 
 
+def _button_pager(variant: str, page: int) -> tuple[str, str]:
+    """1 2 3 … as <button>s with no address, like a Material-UI pager; the script loads the page."""
+    total = pages_of(variant)
+    nums = "".join(
+        f'<li><button data-p="{i}" aria-label="Go to page {i}"{" aria-current=\"true\"" if i == page else ""}>{i}</button></li>'
+        for i in range(1, total + 1)
+    )
+    html = (f'<nav aria-label="pagination"><ul id="pager"><li><button class="prev" aria-label="Go to previous page">‹</button></li>'
+            f'{nums}<li><button class="next" aria-label="Go to next page">›</button></li></ul></nav>')
+    script = (
+        f"<script>{CARD_JS}var page={page},total={total};"
+        "function mark(){document.querySelectorAll('#pager [data-p]').forEach(function(b){"
+        "if(+b.dataset.p===page)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current');});"
+        "var n=document.querySelector('#pager .next');if(page>=total){n.setAttribute('aria-disabled','true');n.disabled=true;}}"
+        "function go(p){if(p<1||p>total)return;"
+        f"fetch('/api/{variant}?page='+p).then(function(r){{return r.json();}}).then(function(d){{"
+        "page=p;document.getElementById('list').innerHTML=d.jobs.map(card).join('');mark();});}"
+        "document.getElementById('pager').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;"
+        "if(b.dataset.p)go(+b.dataset.p);else if(b.classList.contains('next'))go(page+1);else go(page-1);});mark();</script>"
+    )
+    return html, script
+
+
 def _control_and_script(variant: str, page: int) -> tuple[str, str]:
-    nxt = url(variant, page + 1) if page < PAGES else None
+    nxt = url(variant, page + 1) if page < pages_of(variant) else None
+    if variant in SWITCH:
+        if page == 1:
+            return f'<a class="more" href="{nxt}">Pokaż więcej ofert</a>', ""
+        return _button_pager(variant, page)
     if variant in ("bdlink", "bdblocked"):
         return (f'<a class="more" href="{nxt}">Pokaż więcej ofert</a>' if nxt else ""), ""
     if variant == "bdclientlink":
@@ -106,8 +151,7 @@ def _control_and_script(variant: str, page: int) -> tuple[str, str]:
 
 
 def page_html(variant: str, page: int) -> str:
-    first = (page - 1) * PER
-    jobs = [job(n) for n in range(first + 1, first + PER + 1)]
+    jobs = jobs_on(page)
     data = {"props": {"pageProps": {"jobs": jobs, "page": page}}, "page": "/", "buildId": "abc123"}
     control, script = _control_and_script(variant, page)
     next_data = json.dumps(data).replace("</", "<\\/")
@@ -125,16 +169,16 @@ def page_html(variant: str, page: int) -> str:
 
 def route(path: str, query: dict[str, list[str]], headers: dict[str, str] | None = None) -> tuple | None:
     """(body, content type[, status]) for the replica sites, or None when `path` is not one of them."""
-    m = re.match(r"^/api/(bdrouter)$", path)
+    m = re.match(r"^/api/(bdrouter|bdswitchjs)$", path)
     if m:
-        p = int(query.get("page", ["1"])[0])
-        jobs = [job(n) for n in range((p - 1) * PER + 1, p * PER + 1)]
-        return json.dumps({"jobs": jobs}), "application/json"
+        return json.dumps({"jobs": jobs_on(int(query.get("page", ["1"])[0]))}), "application/json"
     m = re.match(r"^/(bd\w+)(?:/s/page,(\d+))?$", path)
-    if m and m.group(1) in VARIANTS:
+    if m and m.group(1) in VARIANTS + SWITCH:
         page = int(m.group(2) or 1)
-        if not 1 <= page <= PAGES:
+        if not 1 <= page <= pages_of(m.group(1)):
             return None                       # past the last page: 404, like a real site
+        if m.group(1) == "bdswitchjs":
+            page = min(page, 2)               # this server ignores the number in the address
         if m.group(1) == "bdblocked" and page >= 2 and "image/avif" not in (headers or {}).get("Accept", ""):
             return "Forbidden", "text/plain", 403       # real browsers advertise image/avif; scripts rarely do
         return page_html(m.group(1), page), "text/html; charset=utf-8"

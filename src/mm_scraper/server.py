@@ -19,6 +19,7 @@ from .config import get_settings, uploads_dir
 from .db import Database
 from .errors import UserError
 from .export import EXPORTERS
+from .collect import MAX_RECORDS
 from .pipeline import Pipeline, ScrapeOptions
 from .sources import SUPPORTED_EXT, resolve_source
 
@@ -32,8 +33,8 @@ class JobRequest(BaseModel):
     url: str = Field(min_length=1, max_length=2000)      # web address, file path or folder
     fields: list[str] | None = None
     exclude: list[str] = []
-    max_pages: int = Field(default=5, ge=1, le=100)
-    max_records: int | None = Field(default=None, ge=1, le=5000)
+    max_records: int = Field(ge=1, le=MAX_RECORDS)             # required: the main limit
+    max_pages: int | None = Field(default=None, ge=1, le=1000)  # optional: whichever comes first
     respect_robots: bool = True
     force_browser: bool = False
     regenerate_schema: bool = False

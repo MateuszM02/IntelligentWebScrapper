@@ -29,7 +29,7 @@ def test_browser_fetcher_renders_javascript(site):
 
 
 def test_pipeline_escalates_from_http_to_real_browser(db, site, fake_claude):
-    opts = ScrapeOptions(url=f"{site}/jsapp", respect_robots=False, max_pages=1)
+    opts = ScrapeOptions(url=f"{site}/jsapp", max_records=100, respect_robots=False, max_pages=1)
     job_id = db.create_job(opts.url, opts.to_json())
     Pipeline(db, get_settings(), sleep=lambda s: None).run(job_id, opts)
     job, items = db.get_job(job_id), db.get_items(job_id)
@@ -45,6 +45,7 @@ def quick_scroll(monkeypatch):
 
 
 def run_real(db, url, **kw):
+    kw.setdefault("max_records", 1000)
     opts = ScrapeOptions(url=url, respect_robots=False, **kw)
     job_id = db.create_job(url, opts.to_json())
     Pipeline(db, get_settings(), sleep=lambda s: None).run(job_id, opts)
@@ -65,12 +66,11 @@ def test_max_records_stops_show_more_early(db, site, fake_claude, quick_scroll):
     assert any("record limit (10)" in e["msg"] for e in job["log"])
 
 
-def test_infinite_scroll_loads_more_and_is_capped_by_auto_limit(db, site, fake_claude, quick_scroll, monkeypatch):
+def test_infinite_scroll_loads_more_and_stops_at_the_record_limit(db, site, fake_claude, quick_scroll):
     job, items = run_real(db, f"{site}/infinite")
     assert job["status"] == "done", job["error"]
     assert len(items) == 30 and items[-1]["title"] == "Python Developer 30"
-    monkeypatch.setenv("MM_SCRAPER_PROGRESSIVE_RECORDS", "15")     # the 'auto' limit
-    job, items = run_real(db, f"{site}/infinite")
+    job, items = run_real(db, f"{site}/infinite", max_records=15)
     assert len(items) == 15
 
 
@@ -92,7 +92,7 @@ def test_browser_unavailable_keeps_first_batch_and_explains(db, site, fake_claud
             raise BrowserUnavailable("Chromium missing")
         return HttpFetcher(settings)
 
-    opts = ScrapeOptions(url=f"{site}/infinite", respect_robots=False)
+    opts = ScrapeOptions(url=f"{site}/infinite", max_records=100, respect_robots=False)
     job_id = db.create_job(opts.url, opts.to_json())
     Pipeline(db, get_settings(), fetcher_factory=factory, sleep=lambda s: None).run(job_id, opts)
     job = db.get_job(job_id)

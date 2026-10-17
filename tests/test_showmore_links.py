@@ -7,7 +7,6 @@ that a control that really does nothing is reported clearly instead of wiping or
 """
 from __future__ import annotations
 
-import dataclasses
 import os
 
 import pytest
@@ -61,6 +60,7 @@ def quick(monkeypatch):
 
 
 def run(db, url, claude, factory=None, settings=None, **kw):
+    kw.setdefault("max_records", 1000)
     opts = ScrapeOptions(url=url, respect_robots=False, **kw)
     job_id = db.create_job(url, opts.to_json())
     extra = {"fetcher_factory": factory} if factory else {}
@@ -165,17 +165,49 @@ def test_control_that_does_nothing_keeps_page_one_and_says_what_it_is(db, site, 
 
 
 @needs_browser
-def test_max_pages_raises_the_record_cap_for_show_more_sites(db, site, claude):
-    """One page = one batch: 10 pages of 12 offers is up to 120 records, however small the default cap is."""
-    settings = dataclasses.replace(get_settings(), progressive_records=20, progressive_records_explicit=False)
-    job, items = run(db, f"{site}/bdbutton", claude, settings=settings, max_pages=10)
+def test_show_more_clicks_count_as_pages(db, site, claude):
+    """One page = one batch: --max-pages 3 on a 'show more' site gives 3 batches of 12."""
+    job, items = run(db, f"{site}/bdbutton", claude, max_pages=3)
     assert job["status"] == "done", (job["error"], messages(job))
-    assert titles(items) == ALL, messages(job)
+    assert titles(items) == ALL[:36], messages(job)
+    assert any("page limit (3)" in m for m in messages(job))
 
 
 @needs_browser
-def test_an_explicit_record_limit_is_never_raised(db, site, claude):
-    settings = dataclasses.replace(get_settings(), progressive_records=20, progressive_records_explicit=True)
-    job, items = run(db, f"{site}/bdbutton", claude, settings=settings, max_pages=10)
+def test_record_limit_stops_show_more_before_the_page_limit(db, site, claude):
+    job, items = run(db, f"{site}/bdbutton", claude, max_records=20, max_pages=10)
     assert job["status"] == "done", (job["error"], messages(job))
     assert titles(items) == ALL[:20], messages(job)
+    assert any("record limit (20)" in m for m in messages(job))
+
+
+# ---------------------------------------------------- the site switches mechanism after page 1
+SWITCH_ALL = [f"Senior Murex Specialist {n}" for n in range(1, 73)]       # 6 pages of 12
+
+
+def test_show_more_link_then_a_pager_without_links_counts_up_the_address(db, site, claude):
+    """bulldogjob.pl: page 1 links to /s/page,2; page 2 on has only buttons. Before the fix the crawl
+    stopped after page 2 ("100 items" of the 500 wanted)."""
+    job, items = run(db, f"{site}/bdswitch", claude, factory=http_only)
+    assert job["status"] == "done", (job["error"], messages(job))
+    assert titles(items) == SWITCH_ALL, messages(job)
+    log = messages(job)
+    assert any("'show more' link" in m for m in log) and any("counting up the page number" in m for m in log)
+    assert claude.calls == 0
+
+
+def test_counting_up_stops_at_the_page_limit_and_the_record_limit(db, site, claude):
+    job, items = run(db, f"{site}/bdswitch", claude, factory=http_only, max_pages=3)
+    assert titles(items) == SWITCH_ALL[:36] and any("page limit (3)" in m for m in messages(job))
+    job, items = run(db, f"{site}/bdswitch", claude, factory=http_only, max_records=30)
+    assert titles(items) == SWITCH_ALL[:30] and any("record limit (30)" in m for m in messages(job))
+
+
+@needs_browser
+def test_when_the_address_is_ignored_the_browser_clicks_the_later_pages_pager(db, site, claude):
+    """Counting up shows page 2 again (the server ignores the number), so the browser uses the pager
+    on page 2, whose pages arrive as JSON."""
+    job, items = run(db, f"{site}/bdswitchjs", claude)
+    assert job["status"] == "done", (job["error"], messages(job))
+    assert sorted(titles(items), key=lambda t: int(t.split()[-1])) == SWITCH_ALL, messages(job)
+    assert any("on page 2" in m for m in messages(job))

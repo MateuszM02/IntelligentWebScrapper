@@ -212,7 +212,7 @@ def test_upload_then_scrape(db, fake_claude, tmp_path):
         r = c.post("/api/upload", params={"name": "jobs.html"}, content=listing_html("jobs", 1).encode("utf-8"))
         assert r.status_code == 200, r.text
         path = r.json()["path"]
-        job = wait_done(c, c.post("/api/jobs", json={"url": path}).json()["id"])
+        job = wait_done(c, c.post("/api/jobs", json={"url": path, "max_records": 100}).json()["id"])
         assert job["status"] == "done" and len(job["items"]) == 4
 
 
@@ -229,12 +229,12 @@ def test_upload_rejects_bad_names_and_types(db):
 
 def test_job_with_missing_file_is_rejected(db, tmp_path):
     with client(db) as c:
-        assert c.post("/api/jobs", json={"url": str(tmp_path / "nope.html")}).status_code == 400
+        assert c.post("/api/jobs", json={"url": str(tmp_path / "nope.html"), "max_records": 10}).status_code == 400
 
 
 def test_cli_scrape_of_a_file(fake_claude, tmp_path, capsys):
     f = tmp_path / "x.json"
     f.write_text(json.dumps([{"title": "A", "pay": 1}, {"title": "B", "pay": 2}, {"title": "C", "pay": 3}]))
     out = tmp_path / "out.json"
-    assert main(["scrape", str(f), "--format", "json", "-o", str(out)]) == 0
+    assert main(["scrape", str(f), "-n", "50", "--format", "json", "-o", str(out)]) == 0
     assert len(json.loads(out.read_text(encoding="utf-8"))) == 3

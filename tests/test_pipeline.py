@@ -7,7 +7,11 @@ from mm_scraper.pipeline import Pipeline, ScrapeOptions
 from conftest import listing_html
 
 
+BIG = 1000          # record limit for tests that are about something else
+
+
 def run(db, url, fetcher_factory=None, **kw):
+    kw.setdefault("max_records", BIG)
     opts = ScrapeOptions(url=url, respect_robots=kw.pop("respect_robots", True), **kw)
     job_id = db.create_job(url, opts.to_json())
     kwargs = {"fetcher_factory": fetcher_factory} if fetcher_factory else {}
@@ -209,3 +213,20 @@ def test_no_browser_pass_for_small_single_page_results(db, site, fake_claude):
 
     job, items = run(db, f"{site}/ld", fetcher_factory=factory)
     assert job["status"] == "done" and len(items) == 2
+
+
+# ---------------------------------------------------- records are the limit, pages an optional extra
+def test_without_a_page_limit_the_record_count_decides(db, site, fake_claude):
+    job, items = run(db, f"{site}/numeric", max_records=10)          # 4 per page: page 3 is trimmed
+    assert len(items) == 10 and any("record limit (10)" in e["msg"] for e in job["log"])
+
+
+def test_page_limit_wins_when_it_comes_first(db, site, fake_claude):
+    job, items = run(db, f"{site}/numeric", max_records=100, max_pages=1)
+    assert len(items) == 4 and any("page limit (1)" in e["msg"] for e in job["log"])
+
+
+def test_a_list_that_ends_early_says_so(db, site, fake_claude):
+    job, items = run(db, f"{site}/numeric", max_records=100)
+    assert len(items) == 12
+    assert any("No more pages: 12 of the 100 records wanted" in e["msg"] for e in job["log"])

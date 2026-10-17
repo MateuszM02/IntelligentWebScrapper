@@ -12,6 +12,7 @@ import webbrowser
 from pathlib import Path
 
 from . import __version__
+from .collect import MAX_RECORDS
 from .config import data_dir, get_settings
 
 
@@ -120,6 +121,20 @@ def cmd_doctor(_: argparse.Namespace) -> int:
     return 0 if problems == 0 else 1
 
 
+def _positive(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return number
+
+
+def _records(value: str) -> int:
+    number = _positive(value)
+    if number > MAX_RECORDS:
+        raise argparse.ArgumentTypeError(f"at most {MAX_RECORDS}")
+    return number
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mm-scraper", description="Scrape job offers and deals.")
     parser.add_argument("--version", action="version", version=f"mm-scraper {__version__}")
@@ -134,10 +149,13 @@ def build_parser() -> argparse.ArgumentParser:
     scrape.add_argument("url", help="web address, or the path of an HTML/PDF/text/JSON file or folder")
     scrape.add_argument("--fields", help="Only these fields, comma-separated")
     scrape.add_argument("--exclude", help="Leave out these fields, comma-separated")
-    scrape.add_argument("--max-pages", type=int, default=5, help="Page limit for sites with pages")
     scrape.add_argument(
-        "--max-records", type=int, default=None,
-        help="Stop after this many records (default: pages decide; 200 for 'show more'/scroll sites)",
+        "-n", "--max-records", type=_records, required=True, metavar="N",
+        help=f"How many records to collect (required, 1-{MAX_RECORDS})",
+    )
+    scrape.add_argument(
+        "--max-pages", type=_positive, default=None, metavar="P",
+        help="Optional page limit (default: none). Scraping stops at whichever limit comes first",
     )
     scrape.add_argument("--format", choices=["csv", "json", "xlsx"], default="csv")
     scrape.add_argument("-o", "--output", help="Output file (default: mm-scraper-<id>.<ext>)")

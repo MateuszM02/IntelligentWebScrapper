@@ -5,7 +5,9 @@ Signals, strongest first:
 2. <link rel=next> / <a rel=next>,
 3. a link labelled "Next", "Następna", "Dalej", "›", ... (disabled ones are ignored),
 4. numbered page links (1 2 3 ...): the URL pattern is learned from them (?page=2, ?pn=2, /page/2),
-5. as a last resort the usual query parameters are tried one by one ("guessing").
+5. the page number in the current address, counted up (/page,2 -> /page,3), for pages that name no
+   next page themselves (e.g. their pager is buttons without addresses),
+6. on page 1, as a last resort, the usual query parameters are tried one by one ("guessing").
 
 A "Show more" / "Pokaż więcej ofert" control that is a real link (<a href="/jobs/page,2">) is a
 next-page link too (signal 3b). Sites that serve crawlers plain pre-rendered HTML have no JavaScript
@@ -19,6 +21,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from lxml import html as lxml_html
@@ -65,6 +68,7 @@ class Candidate:
     url: str
     how: str
     style: PageStyle | None = None
+    guess: bool = False        # derived by us, not named by the page (worth less effort when it fails)
 
 
 def _host(url: str) -> str:
@@ -173,6 +177,44 @@ def bump_page_number(url: str, current: int) -> str | None:
     return None
 
 
+def says_last_page(doc) -> bool:
+    """A disabled "Next" control: the page itself says the list ends here."""
+    for el in doc.xpath("//a | //button | //li | //span"):
+        text = " ".join(el.text_content().split())
+        label = f"{el.get('aria-label') or ''} {el.get('title') or ''}".strip()
+        if (is_next_label(text) or (label and LABEL_NEXT.search(label) and len(text) < 20)) and _disabled(el):
+            return True
+    return False
+
+
+def has_pager_controls(page_html: str) -> bool:
+    """Numbered page controls (1 2 3 ...) that are not plain links: only a browser can use them."""
+    try:
+        doc = lxml_html.fromstring(page_html)
+    except Exception:  # noqa: BLE001
+        return False
+    numbers: dict[Any, set[int]] = {}
+    for el in doc.iter("button", "li", "span", "a", "div"):
+        if len(el) > 1:
+            continue
+        text = " ".join(el.text_content().split())
+        if not text.isdigit() or not 1 <= int(text) <= 9999:
+            continue
+        if el.tag == "a" and _usable(el, "http://page.invalid/"):
+            continue                               # a real link: the paginator follows those itself
+        box = el.getparent()
+        if box is not None and box.tag == "li":   # <ul><li><button>2</button></li>…
+            box = box.getparent()
+        if box is not None:
+            numbers.setdefault(box, set()).add(int(text))
+    return any(len(found) >= 3 and min(found) <= 2 for found in numbers.values())
+
+
+def looks_unfinished(page_html: str) -> bool:
+    """Does the page show a "show more" button or a pager that only the browser can use?"""
+    return has_load_more(page_html) or has_pager_controls(page_html)
+
+
 def explicit_next(doc, base_url: str, schema: dict | None) -> str | None:
     """A 'next page' link that the page itself declares."""
     here = _no_fragment(base_url)
@@ -274,8 +316,10 @@ class Paginator:
         self.style: PageStyle | None = None
         self._guessing = True
 
-    def candidates(self, page_html: str, url: str) -> tuple[list[Candidate], bool]:
+    def candidates(self, page_html: str, url: str, page_number: int = 1) -> tuple[list[Candidate], bool]:
         """Possible next-page URLs, best first, and whether they are authoritative.
+
+        `page_number` is the number of the page `url` shows (counted by the caller).
 
         Authoritative candidates come from the page itself (try only the first). Guesses are
         tried one after another until one yields new items.
@@ -294,13 +338,16 @@ class Paginator:
         if style:
             nxt = apply_style(style, url, current_number(style, url) + 1)
             return [Candidate(nxt, f"numbered pages ({style.name.strip('/')})", style)], True
+        counted = None if says_last_page(doc) else bump_page_number(url, page_number)
+        if counted:
+            return [Candidate(counted, "counting up the page number", guess=True)], True
         if self._guessing:
             present = {k for k, _ in parse_qsl(urlparse(url).query)}
             names = sorted(GUESS_PARAMS, key=lambda n: n not in present)  # stable: present first
             out = []
             for name in names:
                 s = PageStyle("query", name)
-                out.append(Candidate(apply_style(s, url, current_number(s, url) + 1), f"guessing ?{name}=", s))
+                out.append(Candidate(apply_style(s, url, current_number(s, url) + 1), f"guessing ?{name}=", s, guess=True))
             return out, False
         return [], True
 

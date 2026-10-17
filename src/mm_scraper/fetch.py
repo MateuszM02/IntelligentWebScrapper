@@ -45,9 +45,8 @@ class Progressive:
     or that pages with buttons instead of links (a pager without URLs)."""
 
     item_selector: str | None   # CSS selector of one item (None = the page is searched for the list)
-    target: int                 # hard record cap set by the user (0 = none)
-    auto: int = 200             # cap for scroll / "show more" sites when the user set none
-    max_pages: int = 5          # how many pages to click through on a link-less pager
+    target: int                 # stop once the page holds this many items
+    max_pages: int = 1000       # pages / "show more" batches it may click through (this page included)
     pause_ms: int = 1200        # wait after each scroll / click for new content to arrive
     max_rounds: int = 150
     budget_ms: int = 240_000    # hard time limit for the whole loop
@@ -434,6 +433,7 @@ const dismissConsent = async () => {
 
 // ---------------------------------------------------------------- main loop
 let stable = 0, clicks = 0, rounds = 0, viewed = 1, pagerUsed = false;
+let batches = 0;                                   // "show more" clicks that brought something: each is a page
 let lastMore = null, follow = null, idleClicks = 0, linkIdle = 0;
 let consent = '';
 try { consent = await dismissConsent(); } catch (e) { /* never let the banner logic stop the run */ }
@@ -443,10 +443,7 @@ let prevTotal = seen.size, prevCaptured = 0;
 const startTotal = seen.size;
 const startText = (document.body.textContent || '').length;
 let prevText = startText;
-const enough = () => {
-  const limit = cfg.target || (pagerUsed ? Infinity : cfg.auto);
-  return limit && seen.size >= limit;
-};
+const enough = () => cfg.target > 0 && seen.size >= cfg.target;
 for (; rounds < cfg.rounds; rounds++) {
   if (enough() || Date.now() - started > cfg.budget) break;
   guessed = null;                                  // look for the list again: the page may have re-rendered
@@ -454,13 +451,14 @@ for (; rounds < cfg.rounds; rounds++) {
   const before = signature();
   const known = seen.size;
   let acted = false;
-  const more = findMore();
+  const room = viewed + batches < cfg.maxPages;    // pager pages and "show more" batches both count
+  const more = room ? findMore() : null;
   let usedMore = false;
   if (more) {
     lastMore = { text: textOf(more).slice(0, 60), tag: more.tagName.toLowerCase(), href: linkOf(more), html: more.outerHTML.slice(0, 240) };
     press(more);
-    clicks++; acted = true; usedMore = true;
-  } else if (viewed < cfg.maxPages) {
+    clicks++; acted = true; usedMore = true; batches++;
+  } else if (room) {
     const pager = findPager(viewed);
     if (pager) {
       press(pager.el);
@@ -485,7 +483,7 @@ for (; rounds < cfg.rounds; rounds++) {
     // navigation (or its script is not running): give the address back instead of clicking in vain.
     const productive = seen.size > prevTotal || captured.length > prevCaptured || textNow - prevText > 200;
     if (productive) { idleClicks = 0; linkIdle = 0; }
-    else { idleClicks++; if (lastMore.href) linkIdle++; }
+    else { batches--; idleClicks++; if (lastMore.href) linkIdle++; }
     if (lastMore.href && linkIdle >= 2) { follow = lastMore; break; }
     if (idleClicks >= 12) break;
   }
@@ -531,11 +529,11 @@ try { document.body.setAttribute('data-mm-report', JSON.stringify(describe())); 
 if (follow) document.body.setAttribute('data-mm-follow', JSON.stringify({ url: follow.href, text: follow.text }));
 document.body.setAttribute('data-mm-rounds', String(rounds));
 document.body.setAttribute('data-mm-clicks', String(clicks));
-document.body.setAttribute('data-mm-pages', String(viewed));
+document.body.setAttribute('data-mm-pages', String(viewed + batches));
 document.body.setAttribute('data-mm-pager', pagerUsed ? '1' : '0');
 document.body.setAttribute('data-mm-items', String(seen.size));
 window.scrollTo(0, 0);
-return { rounds: rounds, clicks: clicks, pages: viewed, items: seen.size };
+return { rounds: rounds, clicks: clicks, pages: viewed + batches, items: seen.size };
 """
 
 
@@ -600,7 +598,6 @@ class BrowserFetcher:
         cfg = {
             "item": progressive.item_selector or "",
             "target": progressive.target,
-            "auto": progressive.auto,
             "maxPages": progressive.max_pages,
             "pause": progressive.pause_ms,
             "rounds": progressive.max_rounds,

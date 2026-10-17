@@ -25,6 +25,8 @@
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
           padding: 16px; margin-bottom: 16px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  #records { flex: 0 0 110px; width: 110px; }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 6px; }
   input[type=text], input[type=number] {
     background: var(--bg); color: var(--text); border: 1px solid var(--line);
     border-radius: 8px; padding: 10px 12px; font: inherit; min-width: 0; }
@@ -69,17 +71,17 @@
     <form id="form" class="row">
       <input id="url" type="text" inputmode="url" autocomplete="off" spellcheck="false"
              placeholder="https://example.com/jobs  or  C:\folder\saved-page.html  or  report.pdf" required>
+      <input id="records" type="number" min="1" max="10000" required placeholder="Records" title="How many records to collect" aria-label="How many records to collect">
       <button id="go" type="submit">Scrape</button>
       <button id="pick" type="button" class="secondary">Choose file…</button>
       <input id="file" type="file" hidden accept=".html,.htm,.xhtml,.mhtml,.mht,.pdf,.txt,.md,.json">
     </form>
+    <div class="hint">Stops at the number of records, or at <em>Max pages</em> (in Options) if that comes first.</div>
     <details>
       <summary>Options</summary>
       <div class="opts">
-        <div><label for="pages">Max pages (sites with page links)</label>
-             <input id="pages" type="number" min="1" max="100" value="5"></div>
-        <div><label for="records">Max records (empty = auto: pages decide; 200 for "show more" / scroll sites)</label>
-             <input id="records" type="number" min="1" max="5000" placeholder="auto"></div>
+        <div><label for="pages">Max pages (optional; also counts "show more" clicks)</label>
+             <input id="pages" type="number" min="1" max="1000" placeholder="no limit"></div>
         <div><label for="only">Only these fields (comma-separated, empty = all)</label>
              <input id="only" type="text" placeholder="title, company, salary, url"></div>
         <div><label for="skip">Leave out these fields</label>
@@ -254,8 +256,8 @@ $('form').addEventListener('submit', async (e) => {
   try {
     const body = {
       url: $('url').value.trim(),
-      max_pages: parseInt($('pages').value, 10) || 5,
-      max_records: parseInt($('records').value, 10) || null,
+      max_records: parseInt($('records').value, 10),
+      max_pages: parseInt($('pages').value, 10) || null,
       fields: csv($('only').value), exclude: csv($('skip').value) || [],
       respect_robots: $('robots').checked, force_browser: $('browser').checked,
       regenerate_schema: $('regen').checked,

@@ -45,55 +45,61 @@ commit, you pulled before it was pushed: pull again.
 
 ```
 mm-scraper                      # opens the UI at http://127.0.0.1:8765
-mm-scraper scrape URL           # one-off from the terminal -> CSV
+mm-scraper scrape URL -n 200    # one-off from the terminal -> CSV (-n = how many records)
 mm-scraper doctor               # checks Claude CLI + browser
 mm-scraper setup                # (re)download Chromium
 ```
 
 In the UI: paste a web address, **or the path of a file or folder**, or press **Choose file…**
-(drag and drop works too), then **Scrape**. Under *Options* you can set the number of pages and
-the maximum number of records, keep only certain fields, leave some out, force the browser, or
-ask Claude for a fresh recipe.
+(drag and drop works too), enter **how many records** you want, then **Scrape**. Under *Options*
+you can add a page limit, keep only certain fields, leave some out, force the browser, or ask
+Claude for a fresh recipe.
+
+### Limits: records first, pages optional
+
+- **Records** (`-n` / `--max-records`, required): scraping stops once this many are collected.
+  Pages hold different numbers of records from site to site, so this is the limit that means
+  the same thing everywhere.
+- **Max pages** (`--max-pages`, optional, no limit by default): stops after that many pages.
+  Every way of getting more counts as a page: a page link, a pager click, a "show more" click.
+- With both set, **whichever is reached first** wins. The last log line says which one it was, or
+  `No more pages: 72 of the 200 records wanted.` when the list simply ended.
 
 Terminal examples:
 
 ```
-mm-scraper scrape https://example.com/jobs --max-pages 10 --format xlsx -o jobs.xlsx
-mm-scraper scrape https://example.com/jobs --max-records 300          # "show more" / endless scroll sites
-mm-scraper scrape https://shop.example/laptops --fields title,price,url --exclude description
-mm-scraper scrape "C:\Users\me\Downloads\offers.html"               # a page saved from the browser
-mm-scraper scrape ~/Documents/price-list.pdf
-mm-scraper scrape ~/Downloads/saved-pages/ --format xlsx -o all.xlsx   # every file in a folder
-mm-scraper scrape localhost:3000/jobs                                  # your own local site
+mm-scraper scrape https://example.com/jobs -n 500 --format xlsx -o jobs.xlsx
+mm-scraper scrape https://example.com/jobs -n 500 --max-pages 3      # at most 3 pages, even if that is fewer
+mm-scraper scrape https://shop.example/laptops -n 100 --fields title,price,url --exclude description
+mm-scraper scrape "C:\Users\me\Downloads\offers.html" -n 100       # a page saved from the browser
+mm-scraper scrape ~/Documents/price-list.pdf -n 1000
+mm-scraper scrape ~/Downloads/saved-pages/ -n 2000 --format xlsx -o all.xlsx   # every file in a folder
+mm-scraper scrape localhost:3000/jobs -n 50                              # your own local site
 ```
 
-### Pages, "show more" buttons and endless scroll
+### How more pages are found
 
-Lists come in four shapes and all are handled:
+After **every** page the next step is chosen again, because sites switch mechanism along the way
+(bulldogjob.pl: a "Pokaż więcej ofert" link on page 1, a numbered pager of buttons from page 2 on):
 
-- **Numbered pages / "Next" links** (`?page=2`, `?pn=2`, `/page/2/`, "Next", "Następna"): the
-  pattern is learned from the page; when the site shows no pagination at all, common
-  parameters (`page`, `pn`, `p`, `pageNumber`, `strona`) are tried. *Max pages* limits this.
-  A page with nothing new ends the crawl.
-- **A pager without addresses** (buttons or list items "1 2 3 … 12" and an arrow, as on
-  bulldogjob.pl): the headless browser clicks the next number / arrow, page after page, up to
-  *Max pages*. Links that only the page's own JavaScript honours are clicked the same way.
-- **"Show more" / "Pokaż więcej ofert" as a link** (`<a href=".../page,2">`, as on bulldogjob.pl; sites
-  often serve crawlers such a plain pre-rendered page): the link is followed like any "next" link, page
-  after page, over plain HTTP. If the link only appears in the browser and clicking it changes nothing,
-  its address is opened instead and the page number in it is counted up. Pages that refuse plain HTTP
-  are fetched with the browser. *Max pages* limits this.
-- **"Show more" / "Rozwiń" buttons and endless scroll**: the browser clicks the button (in
-  English, Polish, German, French and Spanish) and scrolls until nothing new appears. Without a
-  *Max records* value it stops at 200 records (`MM_SCRAPER_PROGRESSIVE_RECORDS`); a larger *Max pages*
-  raises that to *first batch × Max pages* (one page = one batch), unless you set the variable yourself.
-  A cookie banner is answered first ("reject / only necessary" if offered, else "accept"), because some
-  pages keep their buttons inert until then, and buttons are pressed like a mouse does.
-- **Lists that drop old items while you scroll** (virtualised lists): every item is copied when
-  it is first seen, so nothing is lost.
-- **Max records** is a hard cap for every kind of site (the result is trimmed to it, and no
-  further pages are fetched). Setting *Max pages* to 1 and leaving *Max records* empty means
-  "just this one page".
+1. **A link to the next page**, followed over plain HTTP (with the browser if HTTP is refused):
+   - a "Next" / "Następna" / "›" link, or `<link rel=next>`;
+   - a **"show more" link** (`<a href=".../page,2">Pokaż więcej ofert</a>`);
+   - **numbered page links** (`?page=2`, `?pn=2`, `/page/2/`): the pattern is learned from them;
+   - **the page number in the address, counted up** (`/s/page,2` → `/s/page,3`) when the page names
+     no next page itself, unless it shows a disabled "Next";
+   - on page 1 only: the usual parameters (`page`, `pn`, `p`, `pageNumber`, `strona`) are guessed.
+2. **The headless browser on the current page**, when no link leads on and the page shows a
+   "show more" button or a pager without addresses (on page 1 also for longer lists, which may
+   grow on scroll). It answers a cookie banner first ("reject / only necessary" if offered,
+   else "accept"), presses buttons the way a mouse does, then:
+   - clicks **"show more" / "Rozwiń"** (English, Polish, German, French, Spanish) or **the next
+     number / arrow of a pager**, and scrolls, until nothing new appears;
+   - copies the JSON the page receives for later pages, and every item as soon as it appears
+     (lists that drop old items while you scroll lose nothing);
+   - if a "show more" **link** does nothing when clicked, its address goes back to step 1.
+
+A page with nothing new ends the crawl.
 
 ### Local files
 
@@ -111,7 +117,7 @@ Lists come in four shapes and all are handled:
 The log says what the browser did. Look for these lines:
 
 ```
-Browser pass: 3 clicks, 1 page(s), list of 50 items [...], 0 JSON responses copied; no new records (page 1 had 50).
+Browser pass: 3 clicks, 1 page(s), list of 50 items [...], 0 JSON responses copied; 50 records on the page (this page had 50).
 Control pressed 3x: <a href=https://.../page,2> 'Pokaż więcej ofert'. HTML: <a class="..." href="...">...
 Nothing more could be loaded: still 50 items. The page's 'show more' control or pager did not respond to clicks...
 ```
@@ -155,7 +161,6 @@ SQLite database in your OS app-data folder (`mm-scraper`), or set `MM_SCRAPER_HO
 | `MM_SCRAPER_CLAUDE_BIN` | `claude` | Path or name of the Claude CLI |
 | `MM_SCRAPER_DELAY` | `1.5` | Seconds between page requests |
 | `MM_SCRAPER_HOME` | OS app-data | Where the database lives |
-| `MM_SCRAPER_PROGRESSIVE_RECORDS` | `200` | Record limit for "show more" / scroll sites when you set none |
 | `MM_SCRAPER_SCROLL_PAUSE_MS` | `1200` | Wait after each click / scroll for new items to appear |
 | `MM_SCRAPER_SKIP_BROWSER` | unset | `1` = installer skips the Chromium download |
 | `MM_SCRAPER_AUTO_INSTALL` | unset | `1` = installer installs Git / Claude CLI without asking |
