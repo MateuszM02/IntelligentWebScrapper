@@ -254,6 +254,47 @@ new IntersectionObserver(function (e) {
     )
 
 
+def _api_job(category: str, n: int) -> dict:
+    return {"title": f"Python Developer {n}", "company": f"Company {n}", "city": "Wrocław",
+            "salary": f"{10000 + n * 100} PLN", "slug": f"{category}-offer-{n}", "url": f"/{category}/offer-{n}"}
+
+
+API_PAGER_JS = """<script>
+var cat = '__CAT__', page = 1, pages = 4;
+function render(list) {     // every card gets its own class: nothing here looks like a repeated group
+  var html = '';
+  list.forEach(function (j, i) { html += '<section class="c' + j.slug + '"><a href="' + j.url + '">' + j.title + ' at ' + j.company + ' in ' + j.city + '</a></section>'; });
+  document.getElementById('list').innerHTML = html;
+}
+function pager() {
+  var h = '';
+  for (var i = 1; i <= pages; i++) h += '<li class="' + (i === page ? 'active' : '') + '" data-p="' + i + '">' + i + '</li>';
+  document.getElementById('pager').innerHTML = h;
+}
+document.getElementById('pager').addEventListener('click', function (e) {
+  var p = parseInt(e.target.dataset.p, 10); if (!p) return;
+  fetch('/api/' + cat + '?page=' + p).then(function (r) { return r.json(); }).then(function (d) {
+    page = p; render(d.data.offers); pager();
+  });
+});
+pager();
+</script>"""
+
+
+def api_pager_html(category: str, per_page: int = 10) -> str:
+    """Records only in __NEXT_DATA__; a pager without links loads later pages from a JSON API."""
+    first = [_api_job(category, n) for n in range(1, per_page + 1)]
+    cards = "".join(
+        f'<section class="c{j["slug"]}"><a href="{j["url"]}">{j["title"]} at {j["company"]} in {j["city"]}</a></section>'
+        for j in first
+    )
+    data = json.dumps({"props": {"pageProps": {"offers": first}}})
+    return (
+        f'<html><head><script id="__NEXT_DATA__" type="application/json">{data}</script></head><body>{FILLER}'
+        f'<main id="list">{cards}</main><ul id="pager"></ul>{API_PAGER_JS.replace("__CAT__", category)}</body></html>'
+    )
+
+
 def listing_html(category: str, page: int, pages: int = 3, per_page: int = 4) -> str:
     cards = []
     for i in range(per_page if page <= pages else 0):
@@ -340,6 +381,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(grow_html("ldmore", "scroll", jsonld=True))
         elif path == "/clickpager":
             self._send(click_pager_html("clickpager", "arrows"))
+        elif path == "/apipager":
+            self._send(api_pager_html("apipager"))
+        elif path == "/api/apipager":
+            p = int(query.get("page", ["1"])[0])
+            offers = [_api_job("apipager", (p - 1) * 10 + i) for i in range(1, 11)]
+            self._send(json.dumps({"data": {"offers": offers}}), ctype="application/json")
         elif path == "/muipager":
             self._send(click_pager_html("muipager", "buttons"))
         elif path == "/spanchors":

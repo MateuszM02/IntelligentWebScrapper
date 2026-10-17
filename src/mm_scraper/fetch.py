@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import html as html_lib
 import json
 import re
 from dataclasses import dataclass
@@ -60,16 +61,26 @@ class ProgressiveInfo:
     pages: int = 1
     pager: bool = False
     items: int = 0
+    report: dict | None = None
 
 
 def read_progressive_info(page_html: str) -> ProgressiveInfo:
+    head = page_html[:40000]
+
     def attr(name: str) -> str:
-        m = re.search(rf'data-mm-{name}="(\d+)"', page_html[:20000])
+        m = re.search(rf'data-mm-{name}="(\d+)"', head)
         return m.group(1) if m else "0"
 
+    report = None
+    m = re.search(r'data-mm-report="([^"]*)"', page_html)
+    if m:
+        try:
+            report = json.loads(html_lib.unescape(m.group(1)))
+        except ValueError:
+            report = None
     return ProgressiveInfo(
         clicks=int(attr("clicks")), pages=max(1, int(attr("pages"))), pager=attr("pager") == "1",
-        items=int(attr("items")),
+        items=int(attr("items")), report=report,
     )
 
 
@@ -152,6 +163,33 @@ PROGRESSIVE_JS = r"""
 const cfg = __CFG__;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const started = Date.now();
+// Copy every JSON answer the page receives (its own "next page" requests): this is the most
+// reliable source of the later pages, whatever the HTML looks like.
+const captured = [];
+let capturedBytes = 0;
+const keep = (url, text) => {
+  if (typeof text !== 'string' || text.length < 20 || text.length > 4e6 || capturedBytes + text.length > 3e7) return;
+  const c = text.trimStart()[0];
+  if (c !== '{' && c !== '[') return;
+  captured.push({ url: String(url || ''), text }); capturedBytes += text.length;
+};
+try {
+  const realFetch = window.fetch;
+  if (realFetch) {
+    window.fetch = function (...args) {
+      const promise = realFetch.apply(this, args);
+      promise.then((r) => { try { r.clone().text().then((t) => keep(r.url, t)).catch(() => {}); } catch (e) { /* ignore */ } }).catch(() => {});
+      return promise;
+    };
+  }
+  const realSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function (...args) {
+    this.addEventListener('load', () => {
+      try { if (this.responseType === '' || this.responseType === 'text') keep(this.responseURL, this.responseText); } catch (e) { /* ignore */ }
+    });
+    return realSend.apply(this, args);
+  };
+} catch (e) { /* capturing is optional */ }
 const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 const height = () => Math.max(
   document.body ? document.body.scrollHeight : 0, document.documentElement.scrollHeight);
@@ -218,7 +256,8 @@ const harvest = () => {
 };
 const signature = () => {
   const list = items();
-  return list.length + '|' + (list.length ? itemKey(list[0]) + '|' + itemKey(list[list.length - 1]) : '') + '|' + height();
+  return list.length + '|' + (list.length ? itemKey(list[0]) + '|' + itemKey(list[list.length - 1]) : '') +
+    '|' + height() + '|' + captured.length + '|' + (document.body.textContent || '').length;
 };
 
 // ---------------------------------------------------------------- "show more" buttons
@@ -274,6 +313,12 @@ const isCurrent = (el) => {
   }
   return false;
 };
+const pageNumber = (el) => {
+  const text = norm(el.innerText);
+  if (/^\d{1,4}$/.test(text)) return parseInt(text, 10);
+  const m = norm(el.getAttribute('aria-label') || el.getAttribute('title')).match(/(?:page|strona|stron[ęe]|seite|p[áa]gina)\s*(\d{1,4})\b/i);
+  return m && text.length < 12 ? parseInt(m[1], 10) : null;
+};
 const findPager = (viewed) => {
   const list = items();
   const firstTop = list.length ? top(list[0]) : 0;
@@ -282,13 +327,13 @@ const findPager = (viewed) => {
   // numbered entries, grouped by their parent
   const groups = new Map();
   for (const el of clickable) {
-    if (el.children.length > 1 || !/^\d{1,4}$/.test(norm(el.innerText))) continue;
+    if (el.children.length > 1 || pageNumber(el) === null) continue;
     if (!groups.has(el.parentElement)) groups.set(el.parentElement, []);
     groups.get(el.parentElement).push(el);
   }
   let best = null;
   for (const [parent, els] of groups) {
-    const nums = els.map((e) => parseInt(norm(e.innerText), 10));
+    const nums = els.map(pageNumber);
     if (els.length >= 3 && Math.max(...nums) - Math.min(...nums) <= els.length + 2 && (!best || els.length > best.els.length)) {
       best = { parent, els, nums };
     }
@@ -297,7 +342,7 @@ const findPager = (viewed) => {
     const idx = best.els.findIndex(isCurrent);
     const current = idx >= 0 ? best.nums[idx] : viewed;
     const nextNum = best.els.filter((e, i) => best.nums[i] > current && !isDisabled(e))
-      .sort((a, b) => parseInt(norm(a.innerText), 10) - parseInt(norm(b.innerText), 10))[0];
+      .sort((a, b) => pageNumber(a) - pageNumber(b))[0];
     const exact = best.els.find((e, i) => best.nums[i] === current + 1 && !isDisabled(e));
     // the pager's arrow: a sibling or a neighbour of the number list
     const scope = best.parent.parentElement || best.parent;
@@ -305,7 +350,7 @@ const findPager = (viewed) => {
       .find((el) => !isDisabled(el) && visible(el) && el.children.length <= 1 && isNext(el));
     if (exact) return { el: exact, how: 'page ' + (current + 1) };
     if (arrow) return { el: arrow, how: 'next arrow' };
-    if (nextNum) return { el: nextNum, how: 'page ' + norm(nextNum.innerText) };
+    if (nextNum) return { el: nextNum, how: 'page ' + pageNumber(nextNum) };
     return null;
   }
   // no numbers: a lone "Next" control
@@ -330,6 +375,8 @@ const enough = () => {
 };
 for (; rounds < cfg.rounds; rounds++) {
   if (enough() || Date.now() - started > cfg.budget) break;
+  guessed = null;                                  // look for the list again: the page may have re-rendered
+  harvest();
   const before = signature();
   const known = seen.size;
   let acted = false;
@@ -369,6 +416,27 @@ if (missing.length) {
   ordered.forEach((el) => holder.appendChild(el));
   parent.appendChild(holder);
 }
+for (const c of captured) {
+  const tag = document.createElement('script');
+  tag.type = 'application/json';
+  tag.setAttribute('data-mm-json', c.url);
+  tag.textContent = c.text.replace(/<\/(script)/gi, '<\\/$1');
+  document.body.appendChild(tag);
+}
+const describe = () => {
+  const list = items();
+  const first = list[0];
+  const controls = Array.from(document.querySelectorAll('button, [role=button], a, li'))
+    .filter((el) => visible(el) && el.children.length <= 2)
+    .map((el) => norm(el.innerText || el.getAttribute('aria-label') || '').slice(0, 30))
+    .filter((t) => t && t.length <= 30);
+  return {
+    items: list.length, selector: cfg.item || (guessed ? guessed.key.slice(0, 80) : ''),
+    firstItem: first ? norm(first.innerText).slice(0, 80) : '',
+    json: captured.length, controls: Array.from(new Set(controls)).slice(0, 45),
+  };
+};
+try { document.body.setAttribute('data-mm-report', JSON.stringify(describe())); } catch (e) { /* ignore */ }
 document.body.setAttribute('data-mm-rounds', String(rounds));
 document.body.setAttribute('data-mm-clicks', String(clicks));
 document.body.setAttribute('data-mm-pages', String(viewed));

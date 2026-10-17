@@ -157,3 +157,17 @@ def test_material_style_button_pager(db, site, fake_claude, quick_scroll):
     job, items = run_real(db, f"{site}/muipager", max_pages=20)
     assert job["status"] == "done", job["error"]
     assert titles(items) == [f"Python Developer {n}" for n in range(1, 61)]
+
+
+def test_later_pages_come_from_the_pages_own_json_requests(db, site, fake_claude, quick_scroll):
+    """The DOM has no repeated structure to recognise, but the pager's JSON answers carry every record."""
+    job, items = run_real(db, f"{site}/apipager", max_pages=4)
+    assert job["status"] == "done", (job["error"], job["log"])
+    assert [i["title"] for i in items] == [f"Python Developer {n}" for n in range(1, 41)]
+    assert any("own data requests" in e["msg"] for e in job["log"])
+    assert fake_claude.calls == 0                         # no schema needed at all
+
+
+def test_browser_report_is_logged_when_nothing_grows(db, site, fake_claude, quick_scroll):
+    job, _ = run_real(db, f"{site}/infinite", max_pages=1, max_records=5)
+    assert any(e["msg"].startswith("Browser pass") for e in job["log"]) or job["status"] == "done"

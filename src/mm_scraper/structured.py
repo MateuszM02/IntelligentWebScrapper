@@ -173,3 +173,45 @@ def extract_structured(page_html: str) -> tuple[list[dict[str, Any]], str]:
     if rows:
         return rows, "embedded-json"
     return [], ""
+
+
+def rows_from_captured(page_html: str, like: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Records found in the JSON answers the browser pass copied into the page (`data-mm-json`).
+
+    `like` = the rows read from the first page; captured lists must resemble them (same fields).
+    The biggest group of look-alike lists wins; the rows come out de-duplicated.
+    """
+    try:
+        doc = lxml_html.fromstring(page_html)
+    except Exception:  # noqa: BLE001
+        return []
+    wanted = set().union(*(set(r) for r in (like or [])[:20])) if like else set()
+    groups: dict[frozenset[str], list[dict[str, Any]]] = {}
+    for script in doc.xpath("//script[@data-mm-json]"):
+        data = _loads_lenient(script.text_content())
+        if data is None:
+            continue
+        lists: list[list[dict[str, Any]]] = []
+        _find_record_lists(data, lists)
+        for candidate in lists:
+            rows = [flatten(d) for d in candidate]
+            if not _quality_ok(rows):
+                continue
+            keys = frozenset().union(*(set(r) for r in rows[:20]))
+            if wanted:
+                if len(keys & wanted) / max(1, len(keys | wanted)) < 0.4:
+                    continue
+            elif not any(k in " ".join(x.lower() for x in keys) for k in USEFUL_KEYS):
+                continue
+            groups.setdefault(frozenset(sorted(keys)[:12]), []).extend(rows)
+    if not groups:
+        return []
+    best = max(groups.values(), key=len)
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for row in best:
+        marker = json.dumps(row, sort_keys=True, default=str)
+        if marker not in seen:
+            seen.add(marker)
+            out.append(row)
+    return out

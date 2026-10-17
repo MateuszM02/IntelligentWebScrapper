@@ -48,7 +48,7 @@ from .localfiles import (
 from .pagination import Paginator, has_load_more
 from .schema import SchemaError, apply_schema, quality
 from .sources import HTML_EXT, MHTML_EXT, SUPPORTED_EXT, TEXT_EXT, Source, list_dir_files, resolve_source
-from .structured import extract_structured
+from .structured import extract_structured, rows_from_captured
 
 SchemaGenerator = Callable[[str, str, "str | None"], dict[str, Any]]
 FetcherFactory = Callable[[str, Settings], Fetcher]
@@ -352,18 +352,27 @@ class Pipeline:
             log(f"Scrolling failed: {exc}")
             return None
 
+        info = read_progressive_info(page.html)
         if extraction.schema:
             rows, method, schema = apply_schema(page.html, extraction.schema, page.url), extraction.method, None
         else:
-            # Structured data in the HTML only covers the first batch: read the grown page instead.
-            grown = self._extract(key, page, opts, True, log, use_structured=False)
-            rows = grown.rows if grown else []
-            method = grown.method if grown else extraction.method
-            schema = grown.schema if grown and grown.method == "schema-new" else None
-        info = read_progressive_info(page.html)
-        if len(rows) <= collector.total:
-            log("Scrolling / clicking did not reveal more items.")
-            return None
+            # Structured data in the HTML only covers the first batch. Preferred: the JSON the page
+            # itself received for the later batches; otherwise read the grown page.
+            captured = rows_from_captured(page.html, extraction.rows)
+            rows, method, schema = [], extraction.method, None
+            if captured:
+                merged = {row_key(r): r for r in extraction.rows}
+                merged.update({row_key(r): r for r in captured})
+                rows = list(merged.values())
+                method = extraction.method
+                log(f"The page's own data requests returned {len(captured)} records ({len(rows)} with the first batch).")
+            if len(rows) <= collector.total:
+                grown = self._extract(key, page, opts, True, log, use_structured=False)
+                if grown and len(grown.rows) > len(rows):
+                    rows = grown.rows
+                    method = grown.method
+                    schema = grown.schema if grown.method == "schema-new" else None
+        self._log_progressive_report(info, len(rows), collector.total, log)
         if collector.limit is None and not info.pager:
             collector.limit = auto          # no pages to count: the record cap is the only limit
         collector.replace(rows)
@@ -376,6 +385,19 @@ class Pipeline:
         if collector.full:
             log(f"Reached the record limit ({collector.limit}).")
         return method
+
+    @staticmethod
+    def _log_progressive_report(info: Any, rows: int, before: int, log: Callable[[str], None]) -> None:
+        rep = info.report or {}
+        log(
+            f"Browser pass: {info.clicks} clicks, {info.pages} page(s), list of {rep.get('items', '?')} items "
+            f"[{rep.get('selector', '')}], {rep.get('json', 0)} JSON responses copied; {rows} records now (was {before})."
+        )
+        if rows <= before:
+            if rep.get("firstItem"):
+                log(f"First item seen: {rep['firstItem']!r}")
+            if rep.get("controls"):
+                log("Buttons / links on the page: " + " | ".join(rep["controls"]))
 
     def _remember_schema(self, key: str, extraction: _Extraction) -> None:
         if extraction.schema and extraction.method == "schema-new":
