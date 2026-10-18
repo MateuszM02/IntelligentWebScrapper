@@ -87,6 +87,11 @@
         <div><label for="skip">Leave out these fields</label>
              <input id="skip" type="text" placeholder="description"></div>
         <div>
+          <label class="check"><input id="smartfields" type="checkbox" checked aria-describedby="smartfields-hint"> Match field names by meaning</label>
+          <div class="hint" id="smartfields-hint">Checked: "pay" also finds "salary", "firma" finds "company". Uses an LLM call (Claude CLI) when a name is not an exact column name.
+            Unchecked: exact column names only. No LLM call.</div>
+        </div>
+        <div>
           <label class="check"><input id="robots" type="checkbox" checked> Respect robots.txt</label>
           <label class="check"><input id="browser" type="checkbox"> Always use the browser (JS-heavy sites)</label>
           <label class="check"><input id="regen" type="checkbox"> Ask Claude for a fresh schema</label>
@@ -259,6 +264,7 @@ $('form').addEventListener('submit', async (e) => {
       max_records: parseInt($('records').value, 10),
       max_pages: parseInt($('pages').value, 10) || null,
       fields: csv($('only').value), exclude: csv($('skip').value) || [],
+      field_match: $('smartfields').checked ? 'llm' : 'exact',
       respect_robots: $('robots').checked, force_browser: $('browser').checked,
       regenerate_schema: $('regen').checked,
     };

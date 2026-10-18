@@ -12,7 +12,7 @@ import webbrowser
 from pathlib import Path
 
 from . import __version__
-from .collect import MAX_RECORDS
+from .collect import FIELD_MATCH_MODES, MAX_RECORDS
 from .config import data_dir, get_settings
 
 
@@ -65,6 +65,7 @@ def cmd_scrape(args: argparse.Namespace) -> int:
         url=url,
         fields=[f.strip() for f in args.fields.split(",") if f.strip()] if args.fields else None,
         exclude=[f.strip() for f in (args.exclude or "").split(",") if f.strip()],
+        field_match=args.field_match,
         max_pages=args.max_pages,
         max_records=args.max_records,
         respect_robots=not args.no_robots,
@@ -166,6 +167,12 @@ def build_parser() -> argparse.ArgumentParser:
     scrape.add_argument("url", help="web address, or the path of an HTML/PDF/text/JSON file or folder")
     scrape.add_argument("--fields", help="Only these fields, comma-separated")
     scrape.add_argument("--exclude", help="Leave out these fields, comma-separated")
+    scrape.add_argument(
+        "--field-match", choices=FIELD_MATCH_MODES, default="llm",
+        help="How --fields / --exclude find columns. llm (default): by meaning, e.g. 'pay' finds 'salary'; "
+             "uses an LLM call (Claude CLI) when a name is not an exact column name. "
+             "exact: exact column names only, no LLM call",
+    )
     scrape.add_argument(
         "-n", "--max-records", type=_records, required=True, metavar="N",
         help=f"How many records to collect (required, 1-{MAX_RECORDS})",

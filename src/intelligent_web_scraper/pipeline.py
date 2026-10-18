@@ -59,13 +59,21 @@ class Pipeline:
         )
         self._sleep = sleep
 
+    def _match_fields(self, names: list[str], columns: list[str], log: Callable[[str], None]) -> dict[str, list[str]]:
+        """Smart field matching; without Claude the names are used exactly as typed."""
+        try:
+            return llm.match_fields(names, columns, self.settings)
+        except llm.LLMError as exc:
+            log(f"Smart field matching failed ({exc}); using the field names exactly as typed.")
+            return {}
+
     def run(self, job_id: str, options: ScrapeOptions) -> None:
         """Execute a job, recording progress and the outcome in the database."""
         log = lambda msg: self.db.append_log(job_id, msg)  # noqa: E731
         self.db.update_job(job_id, status="running")
         fetchers: dict[str, Fetcher] = {}
         try:
-            collector = Collector(self.db, job_id, options)
+            collector = Collector(self.db, job_id, options, lambda names, cols: self._match_fields(names, cols, log), log)
             extractor = Extractor(self.db, self._generate, log)
             source = resolve_source(options.url)
             if source.kind == "web":

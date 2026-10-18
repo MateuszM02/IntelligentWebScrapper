@@ -450,6 +450,10 @@ def fake_claude(tmp_path, monkeypatch):
         "    sys.stderr.write('not logged in'); sys.exit(1)\n"
         "if mode == 'garbage':\n"
         "    print('I cannot help with that.'); sys.exit(0)\n"
+        "if 'REQUESTED: ' in data:\n"            # smart field matching: a few synonyms, plus one made-up column
+        "    req = json.loads(re.search(r'REQUESTED: (.*)', data).group(1))\n"
+        "    syn = {'pay': ['salary'], 'job': ['title'], 'firma': ['company'], 'link': ['url', 'no_such_column']}\n"
+        "    print(json.dumps({n: syn.get(n, []) for n in req})); sys.exit(0)\n"
         "if 'JSON array' in data:\n"
         "    if mode == 'empty':\n"
         "        print('[]'); sys.exit(0)\n"

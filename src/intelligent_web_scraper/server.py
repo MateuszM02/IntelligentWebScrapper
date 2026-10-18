@@ -8,7 +8,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -33,6 +33,7 @@ class JobRequest(BaseModel):
     url: str = Field(min_length=1, max_length=2000)      # web address, file path or folder
     fields: list[str] | None = None
     exclude: list[str] = []
+    field_match: Literal["llm", "exact"] = "llm"     # llm: by meaning (an LLM call); exact: no LLM call
     max_records: int = Field(ge=1, le=MAX_RECORDS)             # required: the main limit
     max_pages: int | None = Field(default=None, ge=1, le=1000)  # optional: whichever comes first
     respect_robots: bool = True
@@ -141,6 +142,7 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
             url=url,
             fields=[f.strip() for f in req.fields if f.strip()] if req.fields else None,
             exclude=[f.strip() for f in req.exclude if f.strip()],
+            field_match=req.field_match,
             max_pages=req.max_pages,
             max_records=req.max_records,
             respect_robots=req.respect_robots,
