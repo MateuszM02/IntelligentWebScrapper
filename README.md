@@ -185,7 +185,10 @@ blocked), the **headless browser** ([Crawl4AI](https://github.com/unclecode/craw
 Chromium) loads it, scrolls to trigger lazy loading, and the same extraction runs on the result.
 
 Pagination is detected from the page itself (see above), with a polite delay between requests.
-Items are de-duplicated by URL.
+Every record links to its own offer in the `url` column: the link the extraction found, or else the card's
+own link (the card itself, its first link, or a button that leads to the offer); relative links are made
+absolute. When no record in a list has such a link (a price list in a PDF, say), there is no `url` column.
+Items are de-duplicated by that URL.
 
 If a site changes its layout, the cached recipe stops matching; the app notices and
 asks Claude for a new one automatically.

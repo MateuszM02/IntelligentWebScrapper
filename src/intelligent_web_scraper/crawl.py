@@ -160,7 +160,7 @@ class WebCrawl:
                 self.extraction, self.tier, self.pages = extraction, tier, 1
                 self.visited.add(page.url)
                 self.log(f"Page 1: {len(extraction.rows)} items via {extraction.method}.")
-                self.collector.add(extraction.rows)
+                self.collector.add(extraction.rows, base_url=page.url)
                 self.extractor.remember(self.key, extraction)
                 return page
             if tier != tiers[-1]:
@@ -212,7 +212,7 @@ class WebCrawl:
                 if exc.browser_may_help:
                     continue
                 break
-            added = self.collector.add(self.extraction.rows_for(page))
+            added = self.collector.add(self.extraction.rows_for(page), base_url=page.url)
             if added:
                 self.tier = tier
                 return page, added
@@ -261,9 +261,9 @@ class WebCrawl:
         before = self.collector.total
         self._log_report(info, rows, len(on_page), before)
         if self.pages == 1 and len(rows) > before:
-            self.collector.replace(rows)          # the grown page 1 lists everything, maybe read a better way
+            self.collector.replace(rows, base_url=grown.url)   # the grown page 1 lists everything, maybe read a better way
         else:
-            self.collector.add(rows)
+            self.collector.add(rows, base_url=grown.url)
         if schema:
             self.extractor.db.save_schema(self.key, schema)
         added = self.collector.total - before

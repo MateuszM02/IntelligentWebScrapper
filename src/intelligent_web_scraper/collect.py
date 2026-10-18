@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
 from .db import Database
+from .links import with_offer_url
 
 URL_FIELDS = ("url", "link", "apply_url", "href")
 MAX_RECORDS = 10_000          # upper bound for the record limit (UI / API)
@@ -106,10 +107,13 @@ class Collector:
     def room(self) -> int:
         return max(0, self.limit - self.total)
 
-    def add(self, rows: list[dict[str, Any]], extra: dict[str, Any] | None = None) -> int:
-        """Store the rows not seen before (up to the limit); returns how many were new."""
+    def add(self, rows: list[dict[str, Any]], extra: dict[str, Any] | None = None, base_url: str = "") -> int:
+        """Store the rows not seen before (up to the limit); returns how many were new.
+
+        `base_url` = the page the rows come from, so their links to the offers can be made absolute.
+        """
         out: list[dict[str, Any]] = []
-        merged_rows = [{**extra, **row} if extra else row for row in rows]
+        merged_rows = [with_offer_url({**extra, **row} if extra else row, base_url) for row in rows]
         self._resolve_fields(merged_rows)
         for merged in merged_rows:
             if self.full:
@@ -124,9 +128,9 @@ class Collector:
             self.db.add_items(self.job_id, out)
         return len(out)
 
-    def replace(self, rows: list[dict[str, Any]]) -> int:
+    def replace(self, rows: list[dict[str, Any]], base_url: str = "") -> int:
         """Start over with these rows (a grown page that lists everything, read a better way)."""
         self.db.clear_items(self.job_id)
         self.seen.clear()
         self.total = 0
-        return self.add(rows)
+        return self.add(rows, base_url=base_url)

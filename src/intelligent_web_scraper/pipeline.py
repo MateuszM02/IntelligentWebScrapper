@@ -163,7 +163,7 @@ class Pipeline:
                     )
                 raise ScrapeError(f"Could not extract any items from {path.name}.")
             extractor.remember(_local_key(original, path), extraction)
-            collector.add(extraction.rows, extra)
+            collector.add(extraction.rows, extra, base_url=page.url)
             return extraction.method
         if ext == ".pdf":
             content = read_pdf(path)

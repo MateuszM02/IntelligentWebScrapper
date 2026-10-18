@@ -21,6 +21,8 @@ from cssselect import SelectorSyntaxError
 from lxml import html as lxml_html
 from lxml.cssselect import CSSSelector
 
+from .links import item_link, offer_url
+
 URL_ATTRS = {"href", "src", "data-href", "data-src", "srcset"}
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
 
@@ -125,6 +127,10 @@ def apply_schema(page_html: str, schema: dict[str, Any], base_url: str) -> list[
                 row[field["name"]] = " | ".join(dict.fromkeys(values))
             else:
                 row[field["name"]] = _value(matches[0], field, base_url)
+        if any(row.values()) and not offer_url(row)[0]:
+            link = item_link(item, base_url)        # the schema's link field missed: use the card's own link
+            if link:
+                row["url"] = link
         if any(row.values()):
             rows.append(row)
     return rows
