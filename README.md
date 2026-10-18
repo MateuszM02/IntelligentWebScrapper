@@ -50,6 +50,25 @@ It compares with the folder it was installed from (you pulled but did not re-run
 with GitHub (you have not pulled yet; uses that folder's git checkout and your git login, with a
 6-second timeout, never asks for a password). `INTELLIGENT_WEB_SCRAPER_NO_UPDATE_CHECK=1` turns the GitHub part off.
 
+**Uninstall:** run the uninstaller from the same folder; it reverses the installer.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File IntelligentWebScrapper\uninstall.ps1
+```
+
+```sh
+sh IntelligentWebScrapper/uninstall.sh
+```
+
+It always removes the `intelligent-web-scraper` command, the Chromium it downloaded (unless another
+Playwright program still uses it), the desktop shortcut, and every saved `INTELLIGENT_WEB_SCRAPER_*`
+environment variable (Windows: your user's, and the computer's when run as administrator;
+macOS / Linux: lines in `~/.profile`, `~/.bashrc`, `~/.zshrc`, fish's `config.fish`, ...).
+It asks first (Enter = yes) before deleting your scrape history and saved recipes, and before
+removing the tools other programs may use too: the Claude CLI, Git and uv (with its Python and cache).
+Your Claude settings and login (`~/.claude`) stay. `~/.local/bin` leaves PATH once it is empty.
+Set `INTELLIGENT_WEB_SCRAPER_AUTO_UNINSTALL=1` to answer yes to everything. Afterwards you can delete the folder.
+
 ## Use
 
 ```
@@ -174,6 +193,7 @@ SQLite database in your OS app-data folder (`intelligent-web-scraper`), or set `
 | `INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER` | unset | `1` = installer skips the Chromium download |
 | `INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL` | unset | `1` = installer installs Git / Claude CLI without asking |
 | `INTELLIGENT_WEB_SCRAPER_NO_EXTRAS` | unset | `1` = installer never offers Git / Claude CLI |
+| `INTELLIGENT_WEB_SCRAPER_AUTO_UNINSTALL` | unset | `1` = uninstaller removes everything without asking |
 | `INTELLIGENT_WEB_SCRAPER_NO_UPDATE_CHECK` | unset | `1` = don't ask GitHub for a newer version at start |
 
 ## Safety and limits

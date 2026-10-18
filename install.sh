@@ -9,7 +9,7 @@
 # Installs uv (if missing), then IntelligentWebScraper into its own isolated Python environment,
 # then downloads Chromium for JavaScript-heavy sites. At the end it offers to install Git and
 # the Claude CLI if they are missing, and to log in to Claude.
-# Safe to re-run to update (git pull first).
+# Safe to re-run to update (git pull first). uninstall.sh removes it all again.
 #
 # Environment variables:
 #   INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER=1       skip the Chromium download
