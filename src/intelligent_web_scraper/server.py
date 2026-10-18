@@ -80,7 +80,7 @@ def _browser_status() -> dict[str, Any]:
                 return {"ok": True, "detail": "Chromium is installed"}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "detail": f"Could not check Chromium: {exc}"}
-    return {"ok": False, "detail": "Chromium is missing. Run: mm-scraper setup"}
+    return {"ok": False, "detail": "Chromium is missing. Run: intelligent-web-scraper setup"}
 
 
 def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> FastAPI:
@@ -96,7 +96,7 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
         pool.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(
-        title="MM-Scraper", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
+        title="IntelligentWebScraper", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
     )
 
     @app.middleware("http")
@@ -202,7 +202,7 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
         return Response(
             body,
             media_type=mime,
-            headers={"Content-Disposition": f'attachment; filename="mm-scraper-{job_id}.{ext}"'},
+            headers={"Content-Disposition": f'attachment; filename="intelligent-web-scraper-{job_id}.{ext}"'},
         )
 
     @app.get("/api/schemas")

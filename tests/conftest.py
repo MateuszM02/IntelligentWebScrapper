@@ -470,8 +470,8 @@ def fake_claude(tmp_path, monkeypatch):
         launcher = tmp_path / "fakeclaude"
         launcher.write_text(f"#!{sys.executable}\n" + script.read_text())
         launcher.chmod(launcher.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("MM_SCRAPER_CLAUDE_BIN", str(launcher))
-    monkeypatch.setenv("MM_SCRAPER_DELAY", "0")
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN", str(launcher))
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_DELAY", "0")
 
     class Fake:
         def set_mode(self, mode: str) -> None:
@@ -494,7 +494,7 @@ def fake_claude(tmp_path, monkeypatch):
 
 @pytest.fixture()
 def db(tmp_path):
-    from mm_scraper.db import Database
+    from intelligent_web_scraper.db import Database
 
     database = Database(tmp_path / "test.sqlite3")
     yield database
@@ -504,9 +504,9 @@ def db(tmp_path):
 @pytest.fixture(autouse=True)
 def no_update_check(monkeypatch):
     """Tests never ask GitHub for the newest version (test_updates.py checks that part with a local repo)."""
-    monkeypatch.setenv("MM_SCRAPER_NO_UPDATE_CHECK", "1")
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_NO_UPDATE_CHECK", "1")
 
 
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("MM_SCRAPER_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_HOME", str(tmp_path / "home"))

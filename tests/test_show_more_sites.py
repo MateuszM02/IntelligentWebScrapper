@@ -11,13 +11,13 @@ import os
 
 import pytest
 
-from mm_scraper.config import get_settings
-from mm_scraper.fetch import HttpFetcher
-from mm_scraper.pipeline import Pipeline, ScrapeOptions
-from mm_scraper.schema import normalize_schema
-from mm_scraper.server import _browser_status
+from intelligent_web_scraper.config import get_settings
+from intelligent_web_scraper.fetch import HttpFetcher
+from intelligent_web_scraper.pipeline import Pipeline, ScrapeOptions
+from intelligent_web_scraper.schema import normalize_schema
+from intelligent_web_scraper.server import _browser_status
 
-REQUIRED = os.environ.get("MM_SCRAPER_REQUIRE_BROWSER") == "1"
+REQUIRED = os.environ.get("INTELLIGENT_WEB_SCRAPER_REQUIRE_BROWSER") == "1"
 needs_browser = pytest.mark.skipif(
     not REQUIRED and not _browser_status()["ok"], reason="Chromium not installed"
 )
@@ -55,8 +55,8 @@ def claude():
 
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
-    monkeypatch.setenv("MM_SCRAPER_SCROLL_PAUSE_MS", "300")
-    monkeypatch.setenv("MM_SCRAPER_DELAY", "0")
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS", "300")
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_DELAY", "0")
 
 
 def run(db, url, claude, factory=None, settings=None, **kw):

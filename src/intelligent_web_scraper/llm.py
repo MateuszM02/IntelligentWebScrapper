@@ -82,7 +82,7 @@ def run_claude(task: str, stdin_text: str, settings: Settings | None = None) -> 
     if not exe:
         raise LLMError(
             f"Claude CLI ('{s.claude_bin}') not found on PATH. Install it and run `claude` once "
-            "to log in, or set MM_SCRAPER_CLAUDE_BIN."
+            "to log in, or set INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN."
         )
     cmd = [
         exe, "-p", task,

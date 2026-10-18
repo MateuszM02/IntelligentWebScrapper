@@ -558,7 +558,7 @@ class BrowserFetcher:
             self._loop.close()
             first_line = (str(exc).strip().splitlines() or ["unknown error"])[0][:200]
             raise BrowserUnavailable(
-                f"Could not start Chromium ({first_line}). Run `mm-scraper setup` to install it."
+                f"Could not start Chromium ({first_line}). Run `intelligent-web-scraper setup` to install it."
             ) from exc
 
     def _run(self, url: str, config) -> Page:  # type: ignore[no-untyped-def]

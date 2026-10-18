@@ -1,18 +1,18 @@
 """Real headless-browser tests. Skipped automatically when Chromium isn't installed
-(run `mm-scraper setup`; CI installs it)."""
+(run `intelligent-web-scraper setup`; CI installs it)."""
 from __future__ import annotations
 
 import os
 
 import pytest
 
-from mm_scraper.config import get_settings
-from mm_scraper.fetch import BrowserFetcher
-from mm_scraper.pipeline import Pipeline, ScrapeOptions
-from mm_scraper.server import _browser_status
+from intelligent_web_scraper.config import get_settings
+from intelligent_web_scraper.fetch import BrowserFetcher
+from intelligent_web_scraper.pipeline import Pipeline, ScrapeOptions
+from intelligent_web_scraper.server import _browser_status
 
-# CI sets MM_SCRAPER_REQUIRE_BROWSER=1 so a missing Chromium fails loudly instead of skipping.
-REQUIRED = os.environ.get("MM_SCRAPER_REQUIRE_BROWSER") == "1"
+# CI sets INTELLIGENT_WEB_SCRAPER_REQUIRE_BROWSER=1 so a missing Chromium fails loudly instead of skipping.
+REQUIRED = os.environ.get("INTELLIGENT_WEB_SCRAPER_REQUIRE_BROWSER") == "1"
 pytestmark = pytest.mark.skipif(
     not REQUIRED and not _browser_status()["ok"], reason="Chromium not installed"
 )
@@ -41,7 +41,7 @@ def test_pipeline_escalates_from_http_to_real_browser(db, site, fake_claude):
 # --------------------------------------------- "show more" button and infinite scroll
 @pytest.fixture()
 def quick_scroll(monkeypatch):
-    monkeypatch.setenv("MM_SCRAPER_SCROLL_PAUSE_MS", "300")
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS", "300")
 
 
 def run_real(db, url, **kw):
@@ -85,7 +85,7 @@ def test_structured_first_batch_is_replaced_by_the_grown_page(db, site, fake_cla
 
 
 def test_browser_unavailable_keeps_first_batch_and_explains(db, site, fake_claude):
-    from mm_scraper.fetch import BrowserUnavailable, HttpFetcher
+    from intelligent_web_scraper.fetch import BrowserUnavailable, HttpFetcher
 
     def factory(tier, settings):
         if tier == "browser":

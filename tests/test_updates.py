@@ -10,16 +10,16 @@ from pathlib import Path
 
 import pytest
 
-from mm_scraper import __version__, updates
-from mm_scraper.cli import main
+from intelligent_web_scraper import __version__, updates
+from intelligent_web_scraper.cli import main
 
 ROOT = Path(__file__).resolve().parent.parent
-PWSH = shutil.which("pwsh") or os.environ.get("MM_SCRAPER_TEST_PWSH")
+PWSH = shutil.which("pwsh") or os.environ.get("INTELLIGENT_WEB_SCRAPER_TEST_PWSH")
 
 
 def make_source(folder: Path, version: str) -> Path:
-    (folder / "src" / "mm_scraper").mkdir(parents=True, exist_ok=True)
-    (folder / "src" / "mm_scraper" / "__init__.py").write_text(f'__version__ = "{version}"\n')
+    (folder / "src" / "intelligent_web_scraper").mkdir(parents=True, exist_ok=True)
+    (folder / "src" / "intelligent_web_scraper" / "__init__.py").write_text(f'__version__ = "{version}"\n')
     return folder
 
 
@@ -39,21 +39,21 @@ def test_versions_compare_as_numbers():
 def test_version_lives_in_one_place():
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert 'dynamic = ["version"]' in text and "\nversion =" not in text
-    assert updates.version_in((ROOT / "src" / "mm_scraper" / "__init__.py").read_text()) == __version__
+    assert updates.version_in((ROOT / "src" / "intelligent_web_scraper" / "__init__.py").read_text()) == __version__
 
 
 # ---------------------------------------------------------------- the startup warning
 def test_warns_when_the_install_folder_is_newer(tmp_path, monkeypatch):
-    folder = make_source(tmp_path / "MM-Scraper", "99.0.0")
+    folder = make_source(tmp_path / "IntelligentWebScraper", "99.0.0")
     monkeypatch.setattr(updates, "installed_from", lambda: folder)
     status = updates.check(online=False)
     assert len(status.warnings) == 1
-    assert f"using MM-Scraper {__version__} instead of the newest 99.0.0" in status.warnings[0]
+    assert f"using IntelligentWebScraper {__version__} instead of the newest 99.0.0" in status.warnings[0]
     assert "install." in status.warnings[0]                        # says which installer to run
 
 
 def test_no_warning_when_up_to_date_or_not_installed_from_a_folder(tmp_path, monkeypatch):
-    folder = make_source(tmp_path / "MM-Scraper", __version__)
+    folder = make_source(tmp_path / "IntelligentWebScraper", __version__)
     monkeypatch.setattr(updates, "installed_from", lambda: folder)
     assert updates.check(online=False).warnings == []
     monkeypatch.setattr(updates, "installed_from", lambda: None)
@@ -67,13 +67,13 @@ def test_github_version_comes_from_the_tracked_branch(tmp_path, monkeypatch):
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
     for clone in (mine, theirs):
         git(tmp_path, "clone", "-q", str(origin), str(clone))
-    make_source(theirs / "MM-Scraper", __version__)
+    make_source(theirs / "IntelligentWebScraper", __version__)
     git(theirs, "add", "-A"); git(theirs, "commit", "-qm", "v1"); git(theirs, "push", "-q", "origin", "HEAD:main")
     git(mine, "pull", "-q", "origin", "main"); git(mine, "branch", "-q", "--set-upstream-to=origin/main")
-    make_source(theirs / "MM-Scraper", "99.1.0")
+    make_source(theirs / "IntelligentWebScraper", "99.1.0")
     git(theirs, "commit", "-qam", "v2"); git(theirs, "push", "-q", "origin", "HEAD:main")
 
-    folder = mine / "MM-Scraper"
+    folder = mine / "IntelligentWebScraper"
     assert updates.github_version(folder) == "99.1.0"           # fetched; the folder itself is still old
     monkeypatch.setattr(updates, "installed_from", lambda: folder)
     status = updates.check(online=True)
@@ -86,9 +86,9 @@ def test_not_a_git_checkout_skips_github(tmp_path):
 
 
 def test_cli_prints_the_warning_at_start(site, fake_claude, tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(updates, "check", lambda: updates.UpdateStatus(__version__, warnings=["you are using MM-Scraper x instead of the newest y"]))
+    monkeypatch.setattr(updates, "check", lambda: updates.UpdateStatus(__version__, warnings=["you are using IntelligentWebScraper x instead of the newest y"]))
     main(["scrape", f"{site}/jobs", "-n", "4", "-o", str(tmp_path / "o.csv")])
-    assert "WARNING: you are using MM-Scraper x instead of the newest y" in capsys.readouterr().err
+    assert "WARNING: you are using IntelligentWebScraper x instead of the newest y" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------- installers: cache only for the same version
@@ -102,8 +102,8 @@ def _fake_tools(tmp_path: Path, installed: str | None) -> tuple[Path, Path]:
     uv.write_text(f'#!/bin/sh\necho "uv $*" >> "{log}"\n')
     uv.chmod(uv.stat().st_mode | stat.S_IEXEC)
     if installed:
-        exe = bin_dir / "mm-scraper"
-        exe.write_text(f'#!/bin/sh\n[ "$1" = "--version" ] && echo "mm-scraper {installed}"\n')
+        exe = bin_dir / "intelligent-web-scraper"
+        exe.write_text(f'#!/bin/sh\n[ "$1" = "--version" ] && echo "intelligent-web-scraper {installed}"\n')
         exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
     return bin_dir, log
 
@@ -119,16 +119,16 @@ INSTALL_CASES = [            # (installed version, source version, cache reused?
 @pytest.mark.parametrize("installed,source,cached", INSTALL_CASES)
 def test_install_sh_rebuilds_unless_the_version_matches(tmp_path, installed, source, cached):
     bin_dir, log = _fake_tools(tmp_path, installed)
-    src = make_source(tmp_path / "MM-Scraper", source)
+    src = make_source(tmp_path / "IntelligentWebScraper", source)
     proc = subprocess.run(
-        [str(bin_dir / "sh"), "-c", f'. "{ROOT / "install.sh"}"; install_mm_scraper "{src}"'],
-        env={"PATH": str(bin_dir), "HOME": str(tmp_path), "MM_SCRAPER_INSTALL_SOURCE_ONLY": "1"},
+        [str(bin_dir / "sh"), "-c", f'. "{ROOT / "install.sh"}"; install_intelligent_web_scraper "{src}"'],
+        env={"PATH": str(bin_dir), "HOME": str(tmp_path), "INTELLIGENT_WEB_SCRAPER_INSTALL_SOURCE_ONLY": "1"},
         capture_output=True, text=True, timeout=60,
     )
     assert proc.returncode == 0, proc.stderr
     call = log.read_text().strip()
     assert call.startswith("uv tool install --force") and call.endswith(str(src))
-    assert ("--reinstall-package mm-scraper" not in call) is cached, call
+    assert ("--reinstall-package intelligent-web-scraper" not in call) is cached, call
     assert ("reusing the cached build" in proc.stdout) is cached, proc.stdout
 
 
@@ -136,17 +136,17 @@ def test_install_sh_rebuilds_unless_the_version_matches(tmp_path, installed, sou
 @pytest.mark.parametrize("installed,source,cached", INSTALL_CASES)
 def test_install_ps1_rebuilds_unless_the_version_matches(tmp_path, installed, source, cached):
     bin_dir, log = _fake_tools(tmp_path, installed)
-    src = make_source(tmp_path / "MM-Scraper", source)
-    script = f'. "{ROOT / "install.ps1"}"; Install-MMScraper "{src}"'
+    src = make_source(tmp_path / "IntelligentWebScraper", source)
+    script = f'. "{ROOT / "install.ps1"}"; Install-IntelligentWebScraper "{src}"'
     proc = subprocess.run(
         [PWSH, "-NoProfile", "-NonInteractive", "-Command", script],
-        # only the fake uv / mm-scraper (and pwsh itself) on PATH
-        env={**os.environ, "PATH": os.pathsep.join([str(bin_dir), str(Path(PWSH).parent)]), "MM_SCRAPER_INSTALL_SOURCE_ONLY": "1",
+        # only the fake uv / intelligent-web-scraper (and pwsh itself) on PATH
+        env={**os.environ, "PATH": os.pathsep.join([str(bin_dir), str(Path(PWSH).parent)]), "INTELLIGENT_WEB_SCRAPER_INSTALL_SOURCE_ONLY": "1",
              "USERPROFILE": str(tmp_path), "LOCALAPPDATA": str(tmp_path)},     # always set on Windows
         capture_output=True, text=True, timeout=120,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     call = log.read_text().strip()
     assert call.startswith("uv tool install --force") and call.endswith(str(src))
-    assert ("--reinstall-package mm-scraper" not in call) is cached, call
+    assert ("--reinstall-package intelligent-web-scraper" not in call) is cached, call
     assert ("reusing the cached build" in proc.stdout) is cached, proc.stdout

@@ -3,8 +3,8 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "mm-scraper"
-dynamic = ["version"]                # single source: src/mm_scraper/__init__.py
+name = "intelligent-web-scraper"
+dynamic = ["version"]                # single source: src/intelligent_web_scraper/__init__.py
 description = "Personal web scraper for job offers and deals: paste a URL, get a table. Runs locally."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -24,13 +24,13 @@ dependencies = [
 dev = ["pytest>=8.0", "pytest-timeout>=2.3", "reportlab>=4.0"]
 
 [project.scripts]
-mm-scraper = "mm_scraper.cli:main"
+intelligent-web-scraper = "intelligent_web_scraper.cli:main"
 
 [tool.hatch.version]
-path = "src/mm_scraper/__init__.py"
+path = "src/intelligent_web_scraper/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/mm_scraper"]
+packages = ["src/intelligent_web_scraper"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

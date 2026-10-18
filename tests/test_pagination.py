@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from lxml import html as lxml_html
 
-from mm_scraper.pagination import (
+from intelligent_web_scraper.pagination import (
     PageStyle,
     Paginator,
     apply_style,
@@ -92,7 +92,7 @@ def test_learned_style_is_reused_on_later_pages():
 
 
 def test_has_load_more_detects_buttons_but_not_navigation_links():
-    from mm_scraper.pagination import has_load_more
+    from intelligent_web_scraper.pagination import has_load_more
 
     assert has_load_more('<button class="x">Pokaż więcej</button>')
     assert has_load_more('<a href="#">Load more results</a>')

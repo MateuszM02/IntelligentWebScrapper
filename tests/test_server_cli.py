@@ -4,10 +4,10 @@ import time
 
 from fastapi.testclient import TestClient
 
-from mm_scraper.cli import main
-from mm_scraper.pipeline import Pipeline
-from mm_scraper.config import get_settings
-from mm_scraper.server import create_app
+from intelligent_web_scraper.cli import main
+from intelligent_web_scraper.pipeline import Pipeline
+from intelligent_web_scraper.config import get_settings
+from intelligent_web_scraper.server import create_app
 
 
 def client(db):
@@ -27,7 +27,7 @@ def wait_done(c, job_id, timeout=20):
 
 def test_full_flow_through_api(db, site, fake_claude):
     with client(db) as c:
-        assert "MM-Scraper" in c.get("/").text
+        assert "IntelligentWebScraper" in c.get("/").text
         health = c.get("/api/health").json()
         assert health["claude_cli"]["ok"] is True
         r = c.post("/api/jobs", json={"url": f"{site}/jobs", "max_records": 100, "max_pages": 2})

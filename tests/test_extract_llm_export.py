@@ -7,13 +7,13 @@ import json
 import pytest
 from lxml import html as lxml_html
 
-from mm_scraper import llm
-from mm_scraper.export import to_csv, to_json, to_xlsx
-from mm_scraper.fetch import host_key, looks_like_js_shell, validate_url, FetchError
-from mm_scraper.htmltrim import trim_html
-from mm_scraper.pagination import explicit_next
-from mm_scraper.schema import SchemaError, apply_schema, normalize_schema, quality
-from mm_scraper.structured import extract_structured
+from intelligent_web_scraper import llm
+from intelligent_web_scraper.export import to_csv, to_json, to_xlsx
+from intelligent_web_scraper.fetch import host_key, looks_like_js_shell, validate_url, FetchError
+from intelligent_web_scraper.htmltrim import trim_html
+from intelligent_web_scraper.pagination import explicit_next
+from intelligent_web_scraper.schema import SchemaError, apply_schema, normalize_schema, quality
+from intelligent_web_scraper.structured import extract_structured
 
 from conftest import GOOD_SCHEMA, JSONLD_PAGE, listing_html
 
@@ -153,7 +153,7 @@ def test_run_claude_rejects_multiline_task(fake_claude):
 
 
 def test_missing_cli_gives_actionable_error(monkeypatch):
-    monkeypatch.setenv("MM_SCRAPER_CLAUDE_BIN", "definitely-not-installed-claude")
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN", "definitely-not-installed-claude")
     with pytest.raises(llm.LLMError, match="not found"):
         llm.generate_schema("http://s.test/jobs", listing_html("jobs", 1))
 

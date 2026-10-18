@@ -1,4 +1,4 @@
-name: MM-Scraper
+name: IntelligentWebScraper
 
 on:
   # Manual only (Actions tab -> Run workflow) to save the monthly free minutes.
@@ -25,7 +25,7 @@ jobs:
         run: python -m playwright install --with-deps chromium
       - name: Test
         env:
-          MM_SCRAPER_REQUIRE_BROWSER: "1"
+          INTELLIGENT_WEB_SCRAPER_REQUIRE_BROWSER: "1"
         run: python -X faulthandler -m pytest -v --junitxml=report.xml > pytest.log 2>&1
       - name: Annotate failures
         if: failure()
@@ -40,16 +40,16 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     env:
-      MM_SCRAPER_SKIP_BROWSER: "1"
+      INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER: "1"
     steps:
       - uses: actions/checkout@v4
       - name: Run install.sh (also installs the Claude CLI)
         if: runner.os != 'Windows'
         env:
-          MM_SCRAPER_AUTO_INSTALL: "1"
+          INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL: "1"
         run: |
           sh install.sh 2>&1 | tee install.log
-          "$HOME/.local/bin/mm-scraper" --version
+          "$HOME/.local/bin/intelligent-web-scraper" --version
           export PATH="$HOME/.local/bin:$PATH"
           if ! claude --version; then
             echo "::error title=install.sh::The Claude CLI was not installed. $(grep -i -m3 'fail\|error' install.log | tr '\n' ' ')"
@@ -59,15 +59,15 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          MM_SCRAPER_AUTO_INSTALL: "1"
-          MM_SCRAPER_GIT_FORCE_DIRECT: "1"
+          INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL: "1"
+          INTELLIGENT_WEB_SCRAPER_GIT_FORCE_DIRECT: "1"
         run: |
           # Pretend Git is missing so the installer's direct-download path is exercised.
           $env:PATH = ($env:PATH -split ";" | Where-Object { $_ -notmatch "\\Git\\" }) -join ";"
           if (Get-Command git -ErrorAction SilentlyContinue) { throw "git is still on PATH; cannot test the Git step" }
           $env:GITHUB_TOKEN = "${{ github.token }}"
           powershell -ExecutionPolicy Bypass -File install.ps1 2>&1 | Tee-Object -FilePath install.log
-          & "$env:USERPROFILE\.local\bin\mm-scraper.exe" --version
+          & "$env:USERPROFILE\.local\bin\intelligent-web-scraper.exe" --version
           $log = Get-Content install.log -Raw
           $short = (Get-Content install.log | Where-Object { $_ -match "Git|Claude|WARNING|rror" } | Select-Object -Last 12) -join " | "
           if ($log -match "Git was not installed") { Write-Host "::error title=install.ps1::Git step failed. $short"; exit 1 }

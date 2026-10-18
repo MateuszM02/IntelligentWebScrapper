@@ -1,10 +1,10 @@
-"""Is this the newest MM-Scraper? Checked when the app starts.
+"""Is this the newest IntelligentWebScraper? Checked when the app starts.
 
 Two ways to be out of date:
 1. The folder it was installed from has a newer version (you ran `git pull` but not the installer).
 2. GitHub has a newer version than that folder (you have not pulled yet). This uses the folder's own
    git checkout and your existing git login, with a short timeout and no prompts; skipped for ZIP
-   downloads, when offline, or with MM_SCRAPER_NO_UPDATE_CHECK=1.
+   downloads, when offline, or with INTELLIGENT_WEB_SCRAPER_NO_UPDATE_CHECK=1.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from urllib.request import url2pathname
 
 from . import __version__
 
-VERSION_FILE = Path("src") / "mm_scraper" / "__init__.py"
+VERSION_FILE = Path("src") / "intelligent_web_scraper" / "__init__.py"
 GIT_TIMEOUT_S = 6
 
 
@@ -41,7 +41,7 @@ def version_in(text: str) -> str | None:
 def installed_from() -> Path | None:
     """The folder this copy was installed from (recorded by the installer in direct_url.json)."""
     try:
-        raw = metadata.distribution("mm-scraper").read_text("direct_url.json")
+        raw = metadata.distribution("intelligent-web-scraper").read_text("direct_url.json")
     except metadata.PackageNotFoundError:
         return None
     if not raw:
@@ -103,19 +103,19 @@ def check(online: bool | None = None) -> UpdateStatus:
     status.folder = folder
     status.folder_version = version_in((folder / VERSION_FILE).read_text(encoding="utf-8", errors="replace"))
     if online is None:
-        online = os.environ.get("MM_SCRAPER_NO_UPDATE_CHECK") != "1"
+        online = os.environ.get("INTELLIGENT_WEB_SCRAPER_NO_UPDATE_CHECK") != "1"
     if online:
         status.github_version = github_version(folder)
 
     if is_newer(status.folder_version, status.current):
         status.warnings.append(
-            f"you are using MM-Scraper {status.current} instead of the newest {status.folder_version} "
+            f"you are using IntelligentWebScraper {status.current} instead of the newest {status.folder_version} "
             f"(already downloaded to {folder}). Update with: {installer_command(folder)}"
         )
     newest_here = max(status.current, status.folder_version or status.current, key=parse)
     if is_newer(status.github_version, newest_here):
         status.warnings.append(
-            f"you are using MM-Scraper {status.current} instead of the newest {status.github_version} "
+            f"you are using IntelligentWebScraper {status.current} instead of the newest {status.github_version} "
             f"(on GitHub). Update with: git -C \"{folder}\" pull, then {installer_command(folder)}"
         )
     return status

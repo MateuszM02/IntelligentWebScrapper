@@ -5,12 +5,12 @@ import json
 
 import pytest
 
-from mm_scraper.sources import SourceError, resolve_source
+from intelligent_web_scraper.sources import SourceError, resolve_source
 
 from conftest import listing_html
 from test_pipeline import run
 from test_server_cli import client, wait_done
-from mm_scraper.cli import main
+from intelligent_web_scraper.cli import main
 
 
 def make_pdf_table(path, rows):

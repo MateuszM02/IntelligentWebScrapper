@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from mm_scraper.config import get_settings
-from mm_scraper.fetch import BrowserUnavailable, FetchError, HttpFetcher, Page
-from mm_scraper.pipeline import Pipeline, ScrapeOptions
+from intelligent_web_scraper.config import get_settings
+from intelligent_web_scraper.fetch import BrowserUnavailable, FetchError, HttpFetcher, Page
+from intelligent_web_scraper.pipeline import Pipeline, ScrapeOptions
 
 from conftest import listing_html
 

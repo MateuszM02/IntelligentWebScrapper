@@ -1,4 +1,4 @@
-# MM-Scraper
+# IntelligentWebScraper
 
 Paste a URL (a page of job offers, a shop category, ...) and get a table you can sort,
 filter and export to CSV / Excel / JSON. It runs **locally** on your computer; nothing is sent
@@ -11,24 +11,24 @@ Desktop first (Windows, macOS, Linux). Android comes later.
 
 Everything (uv, Python 3.12, Chromium) is installed for you. At the end the installer also
 offers to install **Git** and the **Claude CLI** if they are missing, and to log in to Claude.
-Answer Enter for yes, `n` for no. Set `MM_SCRAPER_AUTO_INSTALL=1` to install both without asking
+Answer Enter for yes, `n` for no. Set `INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL=1` to install both without asking
 (login is never automatic: it opens your browser).
 
 No Git yet? On the GitHub page of the repository choose *Code → Download ZIP*, unzip it and run
-`install.ps1` (Windows) or `sh install.sh` (macOS / Linux) from the `MM-Scraper` folder.
+`install.ps1` (Windows) or `sh install.sh` (macOS / Linux) from the `IntelligentWebScrapper-main` folder.
 
 **Windows** (PowerShell):
 
 ```powershell
-git clone https://github.com/MateuszM02/MyMobileApps
-powershell -ExecutionPolicy Bypass -File MyMobileApps\MM-Scraper\install.ps1
+git clone https://github.com/MateuszM02/IntelligentWebScrapper
+powershell -ExecutionPolicy Bypass -File IntelligentWebScrapper\install.ps1
 ```
 
 **macOS / Linux**:
 
 ```sh
-git clone https://github.com/MateuszM02/MyMobileApps
-sh MyMobileApps/MM-Scraper/install.sh
+git clone https://github.com/MateuszM02/IntelligentWebScrapper
+sh IntelligentWebScrapper/install.sh
 ```
 
 (The repo is private, so `git clone` asks you to sign in to GitHub the first time.)
@@ -38,25 +38,25 @@ new site using your subscription (no API tokens). Without it, pages that already
 structured data (JSON-LD), JSON files, PDF tables and sites you have scraped before still work.
 
 **Update:** `git pull` (or download the ZIP again), then run the installer again. It rebuilds
-MM-Scraper whenever the version in the folder differs from the installed one, and only reuses the
-cached build when they match. `mm-scraper --version` shows what you run. Whenever `mm-scraper` starts
+IntelligentWebScraper whenever the version in the folder differs from the installed one, and only reuses the
+cached build when they match. `intelligent-web-scraper --version` shows what you run. Whenever `intelligent-web-scraper` starts
 (`serve`, `scrape`, `doctor`) it checks for a newer version and says what to run, e.g.:
 
 ```
-WARNING: you are using MM-Scraper 0.2.0 instead of the newest 0.3.0 (on GitHub). Update with: git -C "C:\...\MM-Scraper" pull, then powershell -ExecutionPolicy Bypass -File "C:\...\MM-Scraper\install.ps1"
+WARNING: you are using IntelligentWebScraper 0.2.0 instead of the newest 0.3.0 (on GitHub). Update with: git -C "C:\...\IntelligentWebScrapper" pull, then powershell -ExecutionPolicy Bypass -File "C:\...\IntelligentWebScrapper\install.ps1"
 ```
 
 It compares with the folder it was installed from (you pulled but did not re-run the installer) and
 with GitHub (you have not pulled yet; uses that folder's git checkout and your git login, with a
-6-second timeout, never asks for a password). `MM_SCRAPER_NO_UPDATE_CHECK=1` turns the GitHub part off.
+6-second timeout, never asks for a password). `INTELLIGENT_WEB_SCRAPER_NO_UPDATE_CHECK=1` turns the GitHub part off.
 
 ## Use
 
 ```
-mm-scraper                      # opens the UI at http://127.0.0.1:8765
-mm-scraper scrape URL -n 200    # one-off from the terminal -> CSV (-n = how many records)
-mm-scraper doctor               # checks Claude CLI + browser
-mm-scraper setup                # (re)download Chromium
+intelligent-web-scraper                      # opens the UI at http://127.0.0.1:8765
+intelligent-web-scraper scrape URL -n 200    # one-off from the terminal -> CSV (-n = how many records)
+intelligent-web-scraper doctor               # checks Claude CLI + browser
+intelligent-web-scraper setup                # (re)download Chromium
 ```
 
 In the UI: paste a web address, **or the path of a file or folder**, or press **Choose file…**
@@ -77,13 +77,13 @@ Claude for a fresh recipe.
 Terminal examples:
 
 ```
-mm-scraper scrape https://example.com/jobs -n 500 --format xlsx -o jobs.xlsx
-mm-scraper scrape https://example.com/jobs -n 500 --max-pages 3      # at most 3 pages, even if that is fewer
-mm-scraper scrape https://shop.example/laptops -n 100 --fields title,price,url --exclude description
-mm-scraper scrape "C:\Users\me\Downloads\offers.html" -n 100       # a page saved from the browser
-mm-scraper scrape ~/Documents/price-list.pdf -n 1000
-mm-scraper scrape ~/Downloads/saved-pages/ -n 2000 --format xlsx -o all.xlsx   # every file in a folder
-mm-scraper scrape localhost:3000/jobs -n 50                              # your own local site
+intelligent-web-scraper scrape https://example.com/jobs -n 500 --format xlsx -o jobs.xlsx
+intelligent-web-scraper scrape https://example.com/jobs -n 500 --max-pages 3      # at most 3 pages, even if that is fewer
+intelligent-web-scraper scrape https://shop.example/laptops -n 100 --fields title,price,url --exclude description
+intelligent-web-scraper scrape "C:\Users\me\Downloads\offers.html" -n 100       # a page saved from the browser
+intelligent-web-scraper scrape ~/Documents/price-list.pdf -n 1000
+intelligent-web-scraper scrape ~/Downloads/saved-pages/ -n 2000 --format xlsx -o all.xlsx   # every file in a folder
+intelligent-web-scraper scrape localhost:3000/jobs -n 50                              # your own local site
 ```
 
 ### How more pages are found
@@ -159,22 +159,22 @@ asks Claude for a new one automatically.
 
 ## Where data lives
 
-SQLite database in your OS app-data folder (`mm-scraper`), or set `MM_SCRAPER_HOME`.
-`mm-scraper doctor` prints the exact path.
+SQLite database in your OS app-data folder (`intelligent-web-scraper`), or set `INTELLIGENT_WEB_SCRAPER_HOME`.
+`intelligent-web-scraper doctor` prints the exact path.
 
 ## Settings (environment variables)
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MM_SCRAPER_MODEL` | `sonnet` | Claude model alias passed to the CLI (`sonnet` = newest Sonnet) |
-| `MM_SCRAPER_CLAUDE_BIN` | `claude` | Path or name of the Claude CLI |
-| `MM_SCRAPER_DELAY` | `1.5` | Seconds between page requests |
-| `MM_SCRAPER_HOME` | OS app-data | Where the database lives |
-| `MM_SCRAPER_SCROLL_PAUSE_MS` | `1200` | Wait after each click / scroll for new items to appear |
-| `MM_SCRAPER_SKIP_BROWSER` | unset | `1` = installer skips the Chromium download |
-| `MM_SCRAPER_AUTO_INSTALL` | unset | `1` = installer installs Git / Claude CLI without asking |
-| `MM_SCRAPER_NO_EXTRAS` | unset | `1` = installer never offers Git / Claude CLI |
-| `MM_SCRAPER_NO_UPDATE_CHECK` | unset | `1` = don't ask GitHub for a newer version at start |
+| `INTELLIGENT_WEB_SCRAPER_MODEL` | `sonnet` | Claude model alias passed to the CLI (`sonnet` = newest Sonnet) |
+| `INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN` | `claude` | Path or name of the Claude CLI |
+| `INTELLIGENT_WEB_SCRAPER_DELAY` | `1.5` | Seconds between page requests |
+| `INTELLIGENT_WEB_SCRAPER_HOME` | OS app-data | Where the database lives |
+| `INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS` | `1200` | Wait after each click / scroll for new items to appear |
+| `INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER` | unset | `1` = installer skips the Chromium download |
+| `INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL` | unset | `1` = installer installs Git / Claude CLI without asking |
+| `INTELLIGENT_WEB_SCRAPER_NO_EXTRAS` | unset | `1` = installer never offers Git / Claude CLI |
+| `INTELLIGENT_WEB_SCRAPER_NO_UPDATE_CHECK` | unset | `1` = don't ask GitHub for a newer version at start |
 
 ## Safety and limits
 
@@ -191,13 +191,13 @@ SQLite database in your OS app-data folder (`mm-scraper`), or set `MM_SCRAPER_HO
 ## Develop
 
 ```
-cd MM-Scraper
+cd IntelligentWebScrapper
 uv venv && uv pip install -e ".[dev]"
 uv run pytest            # uses a fake Claude CLI and a local test site; no network needed
-mm-scraper setup         # once, to also run the real-browser tests
+intelligent-web-scraper setup         # once, to also run the real-browser tests
 ```
 
-CI runs the tests on Windows, macOS and Linux (`.github/workflows/mm-scraper.yml`),
+CI runs the tests on Windows, macOS and Linux (`.github/workflows/intelligent-web-scraper.yml`),
 including real headless-browser tests (show more, endless scroll) and a smoke test of both
 installers that really installs the Claude CLI (and Git on Windows).
 

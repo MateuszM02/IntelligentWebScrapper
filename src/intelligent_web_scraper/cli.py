@@ -41,7 +41,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
     port = _free_port(args.port)
     url = f"http://127.0.0.1:{port}"
-    print(f"MM-Scraper {__version__} running at {url}  (Ctrl+C to stop)")
+    print(f"IntelligentWebScraper {__version__} running at {url}  (Ctrl+C to stop)")
     print(f"Data folder: {data_dir()}")
     if not args.no_browser:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
@@ -82,7 +82,7 @@ def cmd_scrape(args: argparse.Namespace) -> int:
         print(f"Error: {job['error']}", file=sys.stderr)
         return 1
     render, _, ext = EXPORTERS[args.format]
-    out = Path(args.output) if args.output else Path(f"mm-scraper-{job_id}.{ext}")
+    out = Path(args.output) if args.output else Path(f"intelligent-web-scraper-{job_id}.{ext}")
     out.write_bytes(render(db.get_items(job_id)))
     print(f"{job['item_count']} items -> {out}")
     return 0
@@ -106,7 +106,7 @@ def cmd_doctor(_: argparse.Namespace) -> int:
 
     settings = get_settings()
     problems = 0
-    print(f"MM-Scraper {__version__}  |  Python {sys.version.split()[0]}  |  {sys.platform}")
+    print(f"IntelligentWebScraper {__version__}  |  Python {sys.version.split()[0]}  |  {sys.platform}")
     print(f"Data folder: {data_dir()}")
     claude = shutil.which(settings.claude_bin)
     if claude:
@@ -153,8 +153,8 @@ def _records(value: str) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="mm-scraper", description="Scrape job offers and deals.")
-    parser.add_argument("--version", action="version", version=f"mm-scraper {__version__}")
+    parser = argparse.ArgumentParser(prog="intelligent-web-scraper", description="Scrape job offers and deals.")
+    parser.add_argument("--version", action="version", version=f"intelligent-web-scraper {__version__}")
     sub = parser.add_subparsers(dest="command")
 
     serve = sub.add_parser("serve", help="Start the local web UI (default)")
@@ -175,7 +175,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional page limit (default: none). Scraping stops at whichever limit comes first",
     )
     scrape.add_argument("--format", choices=["csv", "json", "xlsx"], default="csv")
-    scrape.add_argument("-o", "--output", help="Output file (default: mm-scraper-<id>.<ext>)")
+    scrape.add_argument("-o", "--output", help="Output file (default: intelligent-web-scraper-<id>.<ext>)")
     scrape.add_argument("--browser", action="store_true", help="Always use the headless browser")
     scrape.add_argument("--no-robots", action="store_true", help="Ignore robots.txt")
     scrape.add_argument("--regenerate", action="store_true", help="Ask Claude for a fresh schema")

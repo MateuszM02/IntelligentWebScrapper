@@ -1,21 +1,21 @@
-# MM-Scraper installer for Windows 10/11.
+# IntelligentWebScraper installer for Windows 10/11.
 #
-#   git clone https://github.com/MateuszM02/MyMobileApps
-#   powershell -ExecutionPolicy Bypass -File MyMobileApps\MM-Scraper\install.ps1
+#   git clone https://github.com/MateuszM02/IntelligentWebScrapper
+#   powershell -ExecutionPolicy Bypass -File IntelligentWebScrapper\install.ps1
 #
 # No git yet? Download the repository as a ZIP from GitHub, unzip it and run this script.
 #
-# Installs uv (if missing), then MM-Scraper into its own isolated Python environment,
+# Installs uv (if missing), then IntelligentWebScraper into its own isolated Python environment,
 # then downloads Chromium for JavaScript-heavy sites. At the end it offers to install Git and
 # the Claude CLI if they are missing, and to log in to Claude.
 # Safe to re-run to update (git pull first).
 #
 # Environment variables:
-#   MM_SCRAPER_SKIP_BROWSER=1       skip the Chromium download
-#   MM_SCRAPER_AUTO_INSTALL=1       install Git / Claude CLI without asking
-#   MM_SCRAPER_NO_EXTRAS=1          never offer Git / Claude CLI
-#   MM_SCRAPER_GIT_FORCE_DIRECT=1   download the Git installer instead of using winget
-#   MM_SCRAPER_CLAUDE_INSTALL_CMD   replace the official Claude CLI install command
+#   INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER=1       skip the Chromium download
+#   INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL=1       install Git / Claude CLI without asking
+#   INTELLIGENT_WEB_SCRAPER_NO_EXTRAS=1          never offer Git / Claude CLI
+#   INTELLIGENT_WEB_SCRAPER_GIT_FORCE_DIRECT=1   download the Git installer instead of using winget
+#   INTELLIGENT_WEB_SCRAPER_CLAUDE_INSTALL_CMD   replace the official Claude CLI install command
 
 $ErrorActionPreference = "Stop"
 $toolBin = Join-Path $env:USERPROFILE ".local\bin"
@@ -40,14 +40,14 @@ function Update-SessionPath {
 
 # Yes/no question (default yes). Never blocks when nobody can answer.
 function Confirm-Step([string]$question) {
-    if ($env:MM_SCRAPER_AUTO_INSTALL -eq "1") { return $true }
+    if ($env:INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL -eq "1") { return $true }
     if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) { return $false }
     $answer = Read-Host "$question [Y/n]"
     return -not ($answer -match "^\s*n(o)?\s*$")
 }
 
 function Install-Git {
-    if ((Test-Command winget) -and $env:MM_SCRAPER_GIT_FORCE_DIRECT -ne "1") {
+    if ((Test-Command winget) -and $env:INTELLIGENT_WEB_SCRAPER_GIT_FORCE_DIRECT -ne "1") {
         winget install --id Git.Git -e --source winget --silent --accept-package-agreements --accept-source-agreements
         if ($LASTEXITCODE -eq 0) { return }
         Write-Warning "winget could not install Git (exit $LASTEXITCODE); trying the direct download."
@@ -55,7 +55,7 @@ function Install-Git {
     $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "64-bit" }
     $name = $null; $url = $null
     try {
-        $headers = @{ "User-Agent" = "mm-scraper-installer" }
+        $headers = @{ "User-Agent" = "intelligent-web-scraper-installer" }
         if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $($env:GITHUB_TOKEN)" }   # avoids API rate limits on shared CI machines
         $release = Invoke-RestMethod "https://api.github.com/repos/git-for-windows/git/releases/latest" -Headers $headers
         $asset = $release.assets | Where-Object { $_.name -match "^Git-.*-$arch\.exe$" } | Select-Object -First 1
@@ -82,8 +82,8 @@ function Install-Git {
 }
 
 function Install-Claude {
-    if ($env:MM_SCRAPER_CLAUDE_INSTALL_CMD) {
-        Invoke-Expression $env:MM_SCRAPER_CLAUDE_INSTALL_CMD
+    if ($env:INTELLIGENT_WEB_SCRAPER_CLAUDE_INSTALL_CMD) {
+        Invoke-Expression $env:INTELLIGENT_WEB_SCRAPER_CLAUDE_INSTALL_CMD
         return
     }
     powershell -ExecutionPolicy Bypass -NoProfile -Command "irm https://claude.ai/install.ps1 | iex"
@@ -96,10 +96,10 @@ function Test-ClaudeLoggedIn {
 }
 
 function Invoke-Extras {
-    if ($env:MM_SCRAPER_NO_EXTRAS -eq "1") { return }
+    if ($env:INTELLIGENT_WEB_SCRAPER_NO_EXTRAS -eq "1") { return }
     if (-not (Test-Command git)) {
         Write-Host ""
-        Write-Host "Git is not installed. It is only needed to download updates of MM-Scraper."
+        Write-Host "Git is not installed. It is only needed to download updates of IntelligentWebScraper."
         if (Confirm-Step "Install Git now?") {
             try { Install-Git } catch { Write-Warning "Git was not installed: $_" }
             Update-SessionPath
@@ -110,7 +110,7 @@ function Invoke-Extras {
     }
     if (-not (Test-Command claude)) {
         Write-Host ""
-        Write-Host "The Claude CLI is not installed. MM-Scraper uses it once per new website (it uses your Claude subscription)."
+        Write-Host "The Claude CLI is not installed. IntelligentWebScraper uses it once per new website (it uses your Claude subscription)."
         if (Confirm-Step "Install the Claude CLI now?") {
             try { Install-Claude } catch { Write-Warning "Claude CLI install failed: $_ . Try: irm https://claude.ai/install.ps1 | iex" }
             Update-SessionPath
@@ -122,7 +122,7 @@ function Invoke-Extras {
     if ((Test-Command claude) -and -not (Test-ClaudeLoggedIn)) {
         Write-Host ""
         Write-Host "The Claude CLI is not logged in yet."
-        if ($env:MM_SCRAPER_AUTO_INSTALL -eq "1") {
+        if ($env:INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL -eq "1") {
             Write-Host "Run 'claude auth login' (it opens your browser) before your first scrape of a new site."
         } elseif (Confirm-Step "Log in to Claude now? (opens your browser)") {
             try { claude auth login } catch { Write-Warning "Login did not finish. Run 'claude auth login' later." }
@@ -132,38 +132,38 @@ function Invoke-Extras {
     }
 }
 
-# The version in this folder (src\mm_scraper\__init__.py) and the one installed now ("" if none).
+# The version in this folder (src\intelligent_web_scraper\__init__.py) and the one installed now ("" if none).
 function Get-SourceVersion([string]$dir) {
-    $line = Select-String -Path ([IO.Path]::Combine($dir, "src", "mm_scraper", "__init__.py")) -Pattern '^__version__ = "([^"]+)"' | Select-Object -First 1
+    $line = Select-String -Path ([IO.Path]::Combine($dir, "src", "intelligent_web_scraper", "__init__.py")) -Pattern '^__version__ = "([^"]+)"' | Select-Object -First 1
     if ($line) { return $line.Matches[0].Groups[1].Value }
     return ""
 }
 function Get-InstalledVersion {
-    if (-not (Test-Command mm-scraper)) { return "" }
-    $out = (& mm-scraper --version 2>$null | Out-String)
-    if ($out -match 'mm-scraper\s+(\S+)') { return $Matches[1] }
+    if (-not (Test-Command intelligent-web-scraper)) { return "" }
+    $out = (& intelligent-web-scraper --version 2>$null | Out-String)
+    if ($out -match 'intelligent-web-scraper\s+(\S+)') { return $Matches[1] }
     return ""
 }
 
-# Same version as installed: uv may reuse its cached build. Any other version: MM-Scraper itself is
+# Same version as installed: uv may reuse its cached build. Any other version: IntelligentWebScraper itself is
 # rebuilt from this folder, never taken from the cache (its dependencies still come from the cache;
 # they are pinned by version, so that is safe).
-function Install-MMScraper([string]$dir) {
+function Install-IntelligentWebScraper([string]$dir) {
     $new = Get-SourceVersion $dir
     $old = Get-InstalledVersion
     if ($old -and $old -eq $new) {
-        Write-Host "Installing MM-Scraper $new (already installed: reusing the cached build)..."
+        Write-Host "Installing IntelligentWebScraper $new (already installed: reusing the cached build)..."
         uv tool install --force --python 3.12 "$dir"
     } else {
         $was = if ($old) { $old } else { "none" }
-        Write-Host "Installing MM-Scraper $new (installed: $was; building it fresh, without the cache)..."
-        uv tool install --force --reinstall-package mm-scraper --refresh-package mm-scraper --python 3.12 "$dir"
+        Write-Host "Installing IntelligentWebScraper $new (installed: $was; building it fresh, without the cache)..."
+        uv tool install --force --reinstall-package intelligent-web-scraper --refresh-package intelligent-web-scraper --python 3.12 "$dir"
     }
     if ($LASTEXITCODE -ne 0) { throw "uv tool install failed" }
 }
 
 # Lets tests load the functions above without installing anything.
-if ($env:MM_SCRAPER_INSTALL_SOURCE_ONLY -eq "1") { return }
+if ($env:INTELLIGENT_WEB_SCRAPER_INSTALL_SOURCE_ONLY -eq "1") { return }
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
@@ -176,24 +176,24 @@ if (-not (Test-Command uv)) {
     throw "uv was installed but is not on PATH yet. Open a new terminal and run this script again."
 }
 
-Install-MMScraper $here
+Install-IntelligentWebScraper $here
 uv tool update-shell | Out-Null
 $env:PATH = "$toolBin;$env:PATH"
 
-if ($env:MM_SCRAPER_SKIP_BROWSER -ne "1") {
-    mm-scraper setup
-    if ($LASTEXITCODE -ne 0) { Write-Warning "Chromium download failed. Retry later with: mm-scraper setup" }
+if ($env:INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER -ne "1") {
+    intelligent-web-scraper setup
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Chromium download failed. Retry later with: intelligent-web-scraper setup" }
 }
 
 # Optional desktop shortcut (best effort).
 try {
-    $exe = Join-Path $toolBin "mm-scraper.exe"
+    $exe = Join-Path $toolBin "intelligent-web-scraper.exe"
     if (Test-Path $exe) {
-        $lnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "MM-Scraper.lnk"
+        $lnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "IntelligentWebScraper.lnk"
         $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
         $sc.TargetPath = $exe
         $sc.Arguments = "serve"
-        $sc.Description = "MM-Scraper"
+        $sc.Description = "IntelligentWebScraper"
         $sc.Save()
     }
 } catch { Write-Host "(Skipped desktop shortcut: $_)" }
@@ -201,6 +201,6 @@ try {
 Invoke-Extras
 
 Write-Host ""
-mm-scraper doctor
+intelligent-web-scraper doctor
 Write-Host ""
-Write-Host "Done. Start it with:  mm-scraper   (opens http://127.0.0.1:8765)"
+Write-Host "Done. Start it with:  intelligent-web-scraper   (opens http://127.0.0.1:8765)"

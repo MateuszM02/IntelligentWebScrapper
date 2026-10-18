@@ -55,7 +55,7 @@ def box(tmp_path):
 
 def run_extras(box, *, env_extra=None, stdin=subprocess.DEVNULL, session=True):
     (box["home"]).mkdir(exist_ok=True)
-    env = {"PATH": str(box["bin"]), "HOME": str(box["home"]), "MM_SCRAPER_INSTALL_SOURCE_ONLY": "1"}
+    env = {"PATH": str(box["bin"]), "HOME": str(box["home"]), "INTELLIGENT_WEB_SCRAPER_INSTALL_SOURCE_ONLY": "1"}
     env.update(env_extra or {})
     proc = subprocess.run(
         [str(box["bin"] / "sh"), "-c", f'. "{SCRIPT}"; offer_extras'],
@@ -66,7 +66,7 @@ def run_extras(box, *, env_extra=None, stdin=subprocess.DEVNULL, session=True):
 
 
 def test_auto_install_adds_git_and_claude_but_never_starts_login(box):
-    proc, calls = run_extras(box, env_extra={"MM_SCRAPER_AUTO_INSTALL": "1"})
+    proc, calls = run_extras(box, env_extra={"INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL": "1"})
     assert proc.returncode == 0, proc.stderr
     assert "apt-get install -y git" in calls
     assert any(c.startswith("curl") and "claude.ai/install.sh" in c for c in calls)
@@ -92,7 +92,7 @@ def run_with_answers(box, answers):
 
     box["home"].mkdir(exist_ok=True)
     master, slave = pty.openpty()
-    env = {"PATH": str(box["bin"]), "HOME": str(box["home"]), "MM_SCRAPER_INSTALL_SOURCE_ONLY": "1"}
+    env = {"PATH": str(box["bin"]), "HOME": str(box["home"]), "INTELLIGENT_WEB_SCRAPER_INSTALL_SOURCE_ONLY": "1"}
     proc = subprocess.Popen(
         [str(box["bin"] / "sh"), "-c", f'. "{SCRIPT}"; offer_extras'],
         env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True, close_fds=True,
@@ -149,7 +149,7 @@ def test_installed_tools_are_left_alone(box):
     _exe(box["bin"] / "git", "echo git version 9\n")
     _exe(box["bin"] / "claude", f'echo "claude $*" >> "{box["log"]}"\n'
          'case "$2" in status) echo \'{"loggedIn": true}\';; esac\n')
-    proc, calls = run_extras(box, env_extra={"MM_SCRAPER_AUTO_INSTALL": "1"})
+    proc, calls = run_extras(box, env_extra={"INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL": "1"})
     assert proc.returncode == 0
     assert not any("apt-get" in c or c.startswith("curl") or "login" in c for c in calls)
 
@@ -157,8 +157,8 @@ def test_installed_tools_are_left_alone(box):
 def test_custom_claude_install_command(box):
     marker = box["log"].parent / "custom_ran"
     proc, _ = run_extras(box, env_extra={
-        "MM_SCRAPER_AUTO_INSTALL": "1", "MM_SCRAPER_NO_EXTRAS": "0",
-        "MM_SCRAPER_CLAUDE_INSTALL_CMD": f'touch "{marker}"',
+        "INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL": "1", "INTELLIGENT_WEB_SCRAPER_NO_EXTRAS": "0",
+        "INTELLIGENT_WEB_SCRAPER_CLAUDE_INSTALL_CMD": f'touch "{marker}"',
     })
     assert marker.exists()
 
@@ -166,13 +166,13 @@ def test_custom_claude_install_command(box):
 def test_failed_installs_do_not_abort(box):
     _exe(box["bin"] / "apt-get", "exit 1\n")
     _exe(box["bin"] / "curl", "exit 22\n")
-    proc, _ = run_extras(box, env_extra={"MM_SCRAPER_AUTO_INSTALL": "1"})
+    proc, _ = run_extras(box, env_extra={"INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL": "1"})
     assert proc.returncode == 0
     assert "failed" in proc.stderr.lower() or "not installed" in proc.stderr.lower()
 
 
 def test_no_extras_flag(box):
-    proc, calls = run_extras(box, env_extra={"MM_SCRAPER_AUTO_INSTALL": "1", "MM_SCRAPER_NO_EXTRAS": "1"})
+    proc, calls = run_extras(box, env_extra={"INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL": "1", "INTELLIGENT_WEB_SCRAPER_NO_EXTRAS": "1"})
     assert calls == [] and proc.stdout == ""
 
 
@@ -201,15 +201,15 @@ def test_powershell_extras_install_claude_and_stay_quiet_without_a_person(box):
     fake.write_text('#!/bin/sh\n[ "$1" = "--version" ] && echo 9.9\ncase "$2" in status) echo \'{"loggedIn": false}\';; esac\nexit 0\n')
     fake.chmod(0o755)
     base = {"HOME": str(box["home"]), "USERPROFILE": str(box["home"]), "PATH": str(tools),
-            "MM_SCRAPER_INSTALL_SOURCE_ONLY": "1", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1"}
+            "INTELLIGENT_WEB_SCRAPER_INSTALL_SOURCE_ONLY": "1", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1"}
     box["home"].mkdir(exist_ok=True)
     # Nobody to ask: nothing is installed.
     quiet = subprocess.run([PWSH, "-NoProfile", "-Command", f". '{PS1}'; Invoke-Extras"], env=base,
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     assert "Skipped" in quiet.stdout and not (box["bin"] / "claude").exists()
     # Automatic mode with a custom install command (no Git: the sandbox cannot download it).
-    auto = dict(base, MM_SCRAPER_AUTO_INSTALL="1", MM_SCRAPER_NO_GIT_TEST="1",
-                MM_SCRAPER_CLAUDE_INSTALL_CMD=f"cp '{fake}' '{box['bin']}/claude'")
+    auto = dict(base, INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL="1", INTELLIGENT_WEB_SCRAPER_NO_GIT_TEST="1",
+                INTELLIGENT_WEB_SCRAPER_CLAUDE_INSTALL_CMD=f"cp '{fake}' '{box['bin']}/claude'")
     cmd = f". '{PS1}'; $env:PATH = '{box['bin']}:' + $env:PATH; function Test-Command($n) {{ if ($n -eq 'git') {{ $true }} else {{ [bool](Get-Command $n -ErrorAction SilentlyContinue) }} }}; Invoke-Extras"
     done = subprocess.run([PWSH, "-NoProfile", "-Command", cmd], env=auto, stdin=subprocess.DEVNULL,
                           capture_output=True, text=True, timeout=120)
