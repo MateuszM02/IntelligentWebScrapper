@@ -1,0 +1,77 @@
+name: MM-Scraper
+
+on:
+  # Manual only (Actions tab -> Run workflow) to save the monthly free minutes.
+  # The tests also run offline on any computer:  python -m pytest
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package
+        run: python -m pip install -e ".[dev]"
+      - name: Install Chromium (for the real-browser tests)
+        run: python -m playwright install --with-deps chromium
+      - name: Test
+        env:
+          MM_SCRAPER_REQUIRE_BROWSER: "1"
+        run: python -X faulthandler -m pytest -v --junitxml=report.xml > pytest.log 2>&1
+      - name: Annotate failures
+        if: failure()
+        run: python .github/scripts/annotate_junit.py report.xml pytest.log
+
+  installers:
+    name: installer smoke test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    env:
+      MM_SCRAPER_SKIP_BROWSER: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run install.sh (also installs the Claude CLI)
+        if: runner.os != 'Windows'
+        env:
+          MM_SCRAPER_AUTO_INSTALL: "1"
+        run: |
+          sh install.sh 2>&1 | tee install.log
+          "$HOME/.local/bin/mm-scraper" --version
+          export PATH="$HOME/.local/bin:$PATH"
+          if ! claude --version; then
+            echo "::error title=install.sh::The Claude CLI was not installed. $(grep -i -m3 'fail\|error' install.log | tr '\n' ' ')"
+            exit 1
+          fi
+      - name: Run install.ps1 (also installs Git and the Claude CLI)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MM_SCRAPER_AUTO_INSTALL: "1"
+          MM_SCRAPER_GIT_FORCE_DIRECT: "1"
+        run: |
+          # Pretend Git is missing so the installer's direct-download path is exercised.
+          $env:PATH = ($env:PATH -split ";" | Where-Object { $_ -notmatch "\\Git\\" }) -join ";"
+          if (Get-Command git -ErrorAction SilentlyContinue) { throw "git is still on PATH; cannot test the Git step" }
+          $env:GITHUB_TOKEN = "${{ github.token }}"
+          powershell -ExecutionPolicy Bypass -File install.ps1 2>&1 | Tee-Object -FilePath install.log
+          & "$env:USERPROFILE\.local\bin\mm-scraper.exe" --version
+          $log = Get-Content install.log -Raw
+          $short = (Get-Content install.log | Where-Object { $_ -match "Git|Claude|WARNING|rror" } | Select-Object -Last 12) -join " | "
+          if ($log -match "Git was not installed") { Write-Host "::error title=install.ps1::Git step failed. $short"; exit 1 }
+          if ($log -notmatch "Git installed") { Write-Host "::error title=install.ps1::Git step did not run"; exit 1 }
+          if ($log -match "Claude CLI install failed") { Write-Host "::error title=install.ps1::Claude CLI step failed. $short"; exit 1 }
+          $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"
+          claude --version
