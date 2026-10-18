@@ -19,8 +19,13 @@ def run(db, url, fetcher_factory=None, **kw):
     return db.get_job(job_id), db.get_items(job_id)
 
 
-def test_jsonld_needs_no_llm(db, site, fake_claude):
-    job, items = run(db, f"{site}/ld")
+def no_browser(tier, settings):
+    assert tier != "browser", "a 2-record page must not start the browser"
+    return HttpFetcher(settings)
+
+
+def test_jsonld_needs_no_llm_no_browser_and_no_guessed_pages(db, site, fake_claude):
+    job, items = run(db, f"{site}/ld", fetcher_factory=no_browser, max_pages=5)   # 2 records, no pages
     assert job["status"] == "done" and job["method"] == "json-ld"
     assert [i["title"] for i in items] == ["Data Engineer", "ML Engineer"]
     assert fake_claude.calls == 0
@@ -39,18 +44,6 @@ def test_one_claude_call_then_cached_schema_reused(db, site, fake_claude):
     job2, items2 = run(db, f"{site}/jobs?page=2", max_pages=1)
     assert job2["method"] == "schema" and len(items2) == 4
     assert fake_claude.calls == 1
-
-
-def test_max_pages_limits_crawl(db, site, fake_claude):
-    _, items = run(db, f"{site}/jobs", max_pages=2)
-    assert len(items) == 8
-
-
-def test_field_include_and_exclude(db, site, fake_claude):
-    _, items = run(db, f"{site}/jobs", max_pages=1, fields=["title", "salary", "url"])
-    assert list(items[0]) == ["title", "salary", "url"]
-    _, items = run(db, f"{site}/jobs", max_pages=1, exclude=["location", "company"])
-    assert set(items[0]) == {"title", "url", "salary"}
 
 
 def test_weak_schema_is_retried_with_feedback(db, site, fake_claude):
@@ -148,12 +141,13 @@ def test_unexpected_crash_never_leaves_job_running(db, site, fake_claude):
 from conftest import HITS  # noqa: E402
 
 
-def test_numbered_pages_without_any_next_link(db, site, fake_claude):
-    job, items = run(db, f"{site}/numeric", max_pages=10)
+def test_numbered_pages_without_any_next_link_until_the_list_ends(db, site, fake_claude):
+    job, items = run(db, f"{site}/numeric", max_records=100)
     assert job["status"] == "done"
     assert [i["title"] for i in items][:2] == ["Python Developer 1", "Python Developer 2"]
     assert len(items) == 12                                   # all 3 pages, stopped on the empty 4th
-    assert any("numbered pages (pn)" in e["msg"] for e in job["log"])
+    log = " | ".join(e["msg"] for e in job["log"])
+    assert "numbered pages (pn)" in log and "No more pages: 12 of the 100 records wanted" in log
 
 
 def test_text_next_link_is_followed_and_disabled_one_is_not(db, site, fake_claude):
@@ -183,50 +177,20 @@ def test_page_parameter_is_guessed_when_site_shows_no_pagination(db, site, fake_
 def test_guessing_stops_quietly_when_there_is_nothing(db, site, fake_claude):
     job, items = run(db, f"{site}/shell", max_pages=5)         # not a listing at all
     assert job["status"] == "error"
-    job, items = run(db, f"{site}/ld", max_pages=5)            # 2 records, no pages
-    assert job["status"] == "done" and len(items) == 2
-
-
-def test_max_pages_still_limits_numbered_pages(db, site, fake_claude):
-    job, items = run(db, f"{site}/numeric", max_pages=2)
-    assert len(items) == 8
-    assert any("page limit" in e["msg"] for e in job["log"])
-
-
-def test_max_records_trims_and_stops_early(db, site, fake_claude):
-    HITS.clear()
-    job, items = run(db, f"{site}/numeric", max_pages=10, max_records=6)
-    assert len(items) == 6
-    assert any("record limit (6)" in e["msg"] for e in job["log"])
-    assert "/numeric?pn=3" not in HITS                         # no page fetched past the limit
-
-
-def test_max_records_on_first_page(db, site, fake_claude):
-    _, items = run(db, f"{site}/numeric", max_records=3)
-    assert len(items) == 3
-
-
-def test_no_browser_pass_for_small_single_page_results(db, site, fake_claude):
-    def factory(tier, settings):
-        assert tier != "browser", "a 2-record page must not start the browser"
-        return HttpFetcher(settings)
-
-    job, items = run(db, f"{site}/ld", fetcher_factory=factory)
-    assert job["status"] == "done" and len(items) == 2
 
 
 # ---------------------------------------------------- records are the limit, pages an optional extra
-def test_without_a_page_limit_the_record_count_decides(db, site, fake_claude):
-    job, items = run(db, f"{site}/numeric", max_records=10)          # 4 per page: page 3 is trimmed
-    assert len(items) == 10 and any("record limit (10)" in e["msg"] for e in job["log"])
+def test_the_record_count_decides_without_a_page_limit(db, site, fake_claude):
+    _, items = run(db, f"{site}/numeric", max_records=3)              # within the first page
+    assert len(items) == 3
+    HITS.clear()
+    job, items = run(db, f"{site}/numeric", max_records=6)            # 4 per page: page 2 is trimmed
+    assert len(items) == 6 and any("record limit (6)" in e["msg"] for e in job["log"])
+    assert "/numeric?pn=3" not in HITS                         # no page fetched past the limit
 
 
 def test_page_limit_wins_when_it_comes_first(db, site, fake_claude):
-    job, items = run(db, f"{site}/numeric", max_records=100, max_pages=1)
+    job, items = run(db, f"{site}/jobs", max_records=100, max_pages=2)       # "next" links
+    assert len(items) == 8 and any("page limit (2)" in e["msg"] for e in job["log"])
+    job, items = run(db, f"{site}/numeric", max_records=100, max_pages=1)    # numbered pages
     assert len(items) == 4 and any("page limit (1)" in e["msg"] for e in job["log"])
-
-
-def test_a_list_that_ends_early_says_so(db, site, fake_claude):
-    job, items = run(db, f"{site}/numeric", max_records=100)
-    assert len(items) == 12
-    assert any("No more pages: 12 of the 100 records wanted" in e["msg"] for e in job["log"])

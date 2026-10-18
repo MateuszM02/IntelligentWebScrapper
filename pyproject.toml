@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "pytest-timeout>=2.3", "reportlab>=4.0"]
+dev = ["pytest>=8.0", "pytest-timeout>=2.3", "pytest-xdist>=3.6", "reportlab>=4.0"]
 
 [project.scripts]
 intelligent-web-scraper = "intelligent_web_scraper.cli:main"
@@ -34,4 +34,5 @@ packages = ["src/intelligent_web_scraper"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q --timeout=240 --timeout-method=thread"
+# Tests run in parallel (one Chromium per worker); `-n 0` runs them one by one, e.g. to debug a single test.
+addopts = "-q --timeout=240 --timeout-method=thread -n auto --maxprocesses 8"

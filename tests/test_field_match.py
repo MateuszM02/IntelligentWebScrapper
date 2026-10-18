@@ -25,7 +25,9 @@ def test_smart_match_is_the_default():
 def test_exact_column_names_need_no_llm_call(db, site, fake_claude):
     _, items = run(db, f"{site}/jobs", max_pages=1, fields=["title", "salary", "url"])
     assert list(items[0]) == ["title", "salary", "url"]
-    assert fake_claude.calls == 1                       # the schema only
+    _, items = run(db, f"{site}/jobs", max_pages=1, exclude=["location", "company"])
+    assert set(items[0]) == {"title", "url", "salary"}
+    assert fake_claude.calls == 1                       # the schema only (cached for the second run)
 
 
 def test_smart_match_finds_columns_by_meaning(db, site, fake_claude):

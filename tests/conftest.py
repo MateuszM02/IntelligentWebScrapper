@@ -475,7 +475,6 @@ def fake_claude(tmp_path, monkeypatch):
         launcher.write_text(f"#!{sys.executable}\n" + script.read_text())
         launcher.chmod(launcher.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN", str(launcher))
-    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_DELAY", "0")
 
     class Fake:
         def set_mode(self, mode: str) -> None:
@@ -503,6 +502,56 @@ def db(tmp_path):
     database = Database(tmp_path / "test.sqlite3")
     yield database
     database.close()
+
+
+@pytest.fixture(autouse=True)
+def quick_timing(monkeypatch):
+    """The local test sites answer at once: no politeness delay, short waits for scripts to react."""
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_DELAY", "0")
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS", "200")
+
+
+@pytest.fixture(scope="session")
+def _one_browser():
+    """Chromium is started once for the whole run (each start costs 1-2 s) and closed at the end."""
+    state: dict = {}
+    yield state
+    if state.get("fetcher"):
+        state["fetcher"].close()
+
+
+@pytest.fixture(autouse=True)
+def reuse_one_browser(_one_browser, monkeypatch):
+    """Every BrowserFetcher a test (or the pipeline) creates is the shared one; close() keeps it open.
+
+    The test sites keep no state in the browser (no cookies or storage), so tests cannot affect each other.
+    """
+    from intelligent_web_scraper import fetch
+
+    real = fetch.BrowserFetcher
+
+    class SharedBrowser:
+        tier = "browser"
+
+        def __init__(self, settings):
+            if "error" in _one_browser:
+                raise _one_browser["error"]
+            if "fetcher" not in _one_browser:
+                try:
+                    _one_browser["fetcher"] = real(settings)
+                except fetch.BrowserUnavailable as exc:
+                    _one_browser["error"] = exc
+                    raise
+            self._fetcher = _one_browser["fetcher"]
+            self._fetcher._settings = settings          # this test's waits
+
+        def __getattr__(self, name):
+            return getattr(self._fetcher, name)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(fetch, "BrowserFetcher", SharedBrowser)
 
 
 @pytest.fixture(autouse=True)

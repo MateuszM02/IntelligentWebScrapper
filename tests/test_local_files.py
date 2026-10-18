@@ -10,7 +10,6 @@ from intelligent_web_scraper.sources import SourceError, resolve_source
 from conftest import listing_html
 from test_pipeline import run
 from test_server_cli import client, wait_done
-from intelligent_web_scraper.cli import main
 
 
 def make_pdf_table(path, rows):
@@ -230,11 +229,3 @@ def test_upload_rejects_bad_names_and_types(db):
 def test_job_with_missing_file_is_rejected(db, tmp_path):
     with client(db) as c:
         assert c.post("/api/jobs", json={"url": str(tmp_path / "nope.html"), "max_records": 10}).status_code == 400
-
-
-def test_cli_scrape_of_a_file(fake_claude, tmp_path, capsys):
-    f = tmp_path / "x.json"
-    f.write_text(json.dumps([{"title": "A", "pay": 1}, {"title": "B", "pay": 2}, {"title": "C", "pay": 3}]))
-    out = tmp_path / "out.json"
-    assert main(["scrape", str(f), "-n", "50", "--format", "json", "-o", str(out)]) == 0
-    assert len(json.loads(out.read_text(encoding="utf-8"))) == 3

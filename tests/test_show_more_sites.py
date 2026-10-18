@@ -53,12 +53,6 @@ def claude():
     return Claude()
 
 
-@pytest.fixture(autouse=True)
-def quick(monkeypatch):
-    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS", "300")
-    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_DELAY", "0")
-
-
 def run(db, url, claude, factory=None, settings=None, **kw):
     kw.setdefault("max_records", 1000)
     opts = ScrapeOptions(url=url, respect_robots=False, **kw)
@@ -91,16 +85,10 @@ def test_plain_show_more_link_is_followed_over_http(db, site, claude):
     assert any("'show more' link" in m for m in messages(job))
 
 
-def test_show_more_link_respects_max_pages(db, site, claude):
+def test_show_more_link_respects_the_page_and_record_limits(db, site, claude):
     job, items = run(db, f"{site}/more-link", claude, factory=http_only, max_pages=2)
-    assert job["status"] == "done", job["error"]
-    assert titles(items) == ALL[:24], messages(job)
-    assert any("page limit (2)" in m for m in messages(job))
-
-
-def test_show_more_link_respects_max_records(db, site, claude):
+    assert titles(items) == ALL[:24] and any("page limit (2)" in m for m in messages(job)), messages(job)
     job, items = run(db, f"{site}/more-link", claude, factory=http_only, max_pages=10, max_records=30)
-    assert job["status"] == "done", job["error"]
     assert titles(items) == ALL[:30], messages(job)
 
 
@@ -126,13 +114,6 @@ def test_link_added_by_script_is_followed_when_clicking_it_does_nothing(db, site
     assert claude.calls == 0                                 # nothing grew in the browser: no schema needed
     assert any("changed nothing, but it is a link" in m for m in messages(job))
     assert job["method"] == "embedded-json+links"
-
-
-@needs_browser
-def test_button_that_reacts_to_pointer_events_only(db, site, claude):
-    job, items = run(db, f"{site}/more-button-pointer-only", claude, max_pages=10)
-    assert job["status"] == "done", (job["error"], messages(job))
-    assert titles(items) == ALL, messages(job)
 
 
 @needs_browser
@@ -166,7 +147,8 @@ def test_control_that_does_nothing_keeps_page_one_and_says_what_it_is(db, site, 
 
 @needs_browser
 def test_show_more_clicks_count_as_pages(db, site, claude):
-    """One page = one batch: --max-pages 3 on a 'show more' site gives 3 batches of 12."""
+    """One page = one batch: --max-pages 3 on a 'show more' site gives 3 batches of 12.
+    The button only reacts to pointer events, so the 2 batches after the first also prove those clicks work."""
     job, items = run(db, f"{site}/more-button-pointer-only", claude, max_pages=3)
     assert job["status"] == "done", (job["error"], messages(job))
     assert titles(items) == ALL[:36], messages(job)

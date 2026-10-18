@@ -104,9 +104,11 @@ def test_sh_removes_everything_when_told_to(unix_home):
 @unix
 def test_sh_without_a_person_removes_only_the_app_and_its_variables(unix_home):
     b = unix_home
+    shutil.rmtree(b["home"] / ".cache")                              # and Chromium was never downloaded
     proc, calls = run_sh(b)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "uv tool uninstall intelligent-web-scraper" in calls
+    assert "python -m playwright uninstall" not in calls and "none was downloaded" in proc.stdout
     assert not any(c.startswith("apt-get") or c in ("uv tool uninstall --all", "uv cache clean") for c in calls)
     assert not (b["bin"] / "intelligent-web-scraper").exists()
     for kept in (b["bin"] / "claude", b["bin"] / "uv", b["share"] / "claude",
@@ -129,14 +131,6 @@ def test_sh_keeps_local_bin_on_path_while_other_tools_live_there(unix_home):
 
 
 @unix
-def test_sh_skips_chromium_when_none_was_downloaded(unix_home):
-    shutil.rmtree(unix_home["home"] / ".cache")
-    proc, calls = run_sh(unix_home)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "python -m playwright uninstall" not in calls and "none was downloaded" in proc.stdout
-
-
-@unix
 def test_sh_leaves_a_custom_data_folder_alone(unix_home):
     b = unix_home
     custom = b["tmp"] / "my-data"
@@ -150,14 +144,6 @@ def test_sh_leaves_a_custom_data_folder_alone(unix_home):
 # ------------------------------------------------------------------ uninstall.ps1
 PS = shutil.which("pwsh") or shutil.which("powershell")
 windows = pytest.mark.skipif(os.name != "nt" or PS is None, reason="uninstall.ps1 is for Windows")
-
-
-@pytest.mark.skipif(PS is None, reason="PowerShell is not installed")
-def test_ps1_parses():
-    cmd = ('$e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile('
-           f"'{PS1}',[ref]$null,[ref]$e); if($e){{$e|%{{$_.ToString()}}; exit 1}}")
-    proc = subprocess.run([PS, "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=120)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
 @pytest.fixture
@@ -241,10 +227,12 @@ def test_ps1_removes_everything_when_told_to(win_home):
 @windows
 def test_ps1_without_a_person_removes_only_the_app_and_its_variables(win_home):
     b = win_home
+    shutil.rmtree(b["local"] / "ms-playwright")                      # and Chromium was never downloaded
     proc, calls, saved = run_ps1(b)
     out = proc.stdout + proc.stderr
     assert proc.returncode == 0, out
     assert "uv tool uninstall intelligent-web-scraper" in calls
+    assert not any(c.startswith("python ") for c in calls) and "none was downloaded" in out
     assert "uv tool uninstall --all" not in calls and "uv cache clean" not in calls
     assert not (b["bin"] / "intelligent-web-scraper.exe").exists()
     assert not (b["desktop"] / "IntelligentWebScraper.lnk").exists()
@@ -254,11 +242,3 @@ def test_ps1_without_a_person_removes_only_the_app_and_its_variables(win_home):
     assert saved["User"] == {"OTHER_VAR": "x"}
     assert "%USERPROFILE%\\.local\\bin" in b["user_path"].read_text(encoding="utf-8")
     assert "Kept the Claude CLI" in out and "Kept uv" in out
-
-
-@windows
-def test_ps1_skips_chromium_when_none_was_downloaded(win_home):
-    shutil.rmtree(win_home["local"] / "ms-playwright")
-    proc, calls, _ = run_ps1(win_home)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert not any(c.startswith("python ") for c in calls) and "none was downloaded" in proc.stdout

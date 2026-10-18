@@ -578,15 +578,16 @@ class BrowserFetcher:
     def fetch(self, url: str) -> Page:
         from crawl4ai import CacheMode, CrawlerRunConfig  # noqa: PLC0415
 
+        pause_s = self._settings.scroll_pause_ms / 1000    # 1.2 s by default
         return self._run(
             url,
             CrawlerRunConfig(
                 cache_mode=CacheMode.BYPASS,
                 scan_full_page=True,        # scroll once to load lazy images / content
-                scroll_delay=0.4,
+                scroll_delay=pause_s / 3,   # 0.4 s by default
                 wait_until="load",
                 page_timeout=60_000,
-                delay_before_return_html=1.0,
+                delay_before_return_html=pause_s / 1.2,   # 1.0 s by default: let scripts finish rendering
                 verbose=False,
             ),
         )
@@ -611,7 +612,7 @@ class BrowserFetcher:
                 js_code=[js],
                 wait_until="load",
                 page_timeout=progressive.budget_ms + 60_000,
-                delay_before_return_html=0.5,
+                delay_before_return_html=progressive.pause_ms / 2400,   # 0.5 s by default
                 remove_overlay_elements=True,   # cookie banners / modals that block clicks
                 verbose=False,
             ),

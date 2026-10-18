@@ -227,7 +227,8 @@ SQLite database in your OS app-data folder (`intelligent-web-scraper`), or set `
 ```
 cd IntelligentWebScrapper
 uv venv && uv pip install -e ".[dev]"
-uv run pytest            # uses a fake Claude CLI and a local test site; no network needed
+uv run pytest            # in parallel; a fake Claude CLI and a local test site, no network needed
+uv run pytest -n 0 tests/test_pipeline.py::test_jsonld_needs_no_llm_no_browser_and_no_guessed_pages   # one test
 intelligent-web-scraper setup         # once, to also run the real-browser tests
 ```
 

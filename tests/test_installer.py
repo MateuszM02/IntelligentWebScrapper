@@ -181,11 +181,15 @@ PS1 = SCRIPT.with_name("install.ps1")
 PWSH = shutil.which("pwsh")
 
 
-@pytest.mark.skipif(PWSH is None, reason="PowerShell (pwsh) is not installed")
-def test_powershell_script_parses():
-    cmd = ('$e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile('
-           f"'{PS1}',[ref]$null,[ref]$e); if($e){{$e|%{{$_.ToString()}}; exit 1}}")
-    proc = subprocess.run([PWSH, "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=120)
+ANY_PS = PWSH or shutil.which("powershell")     # Windows PowerShell 5.1 parses the scripts too
+
+
+@pytest.mark.skipif(ANY_PS is None, reason="PowerShell is not installed")
+def test_powershell_scripts_parse():
+    paths = ",".join(f"'{p}'" for p in (PS1, PS1.with_name("uninstall.ps1")))
+    cmd = (f"foreach($f in @({paths})){{ $e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile("
+           "$f,[ref]$null,[ref]$e); if($e){ $e|%{ \"$f : $($_.ToString())\" }; exit 1 } }")
+    proc = subprocess.run([ANY_PS, "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=120)
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
