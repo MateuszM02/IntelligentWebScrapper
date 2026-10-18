@@ -13,7 +13,7 @@ IntelligentWebScraper (a desktop Python tool) by MateuszM02.
 ## IntelligentWebScraper
 
 - **Every commit that touches the app (anything outside `.github/` and this file) bumps its version** in `src/intelligent_web_scraper/__init__.py`
-  (the only place it lives; `pyproject.toml` reads it from there): `0.8.0` -> `0.9.0`.
+  (the only place it lives; `pyproject.toml` reads it from there): `0.9.0` -> `0.10.0`.
   The installers rebuild only when the version changed, and `intelligent-web-scraper` warns users whose copy is
   older than the folder or GitHub, so a commit without a bump can leave people on stale code.
 - Tests: `uv venv && uv pip install -e ".[dev]" && pytest` (parallel, about 30 s; `pytest -n 0 tests/x.py::test_y`

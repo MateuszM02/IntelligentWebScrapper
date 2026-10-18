@@ -108,8 +108,10 @@ def test_api_and_ui_offer_both_modes(db):
     app = create_app(db=db, pipeline=Pipeline(db, get_settings()))
     with TestClient(app, base_url="http://127.0.0.1:8765") as c:
         page = c.get("/").text
-        assert 'id="smartfields" type="checkbox" checked' in page
-        assert "Uses an LLM call" in page and "No LLM call" in page
+        assert 'id="exactfields" type="checkbox" aria' in page and "Only exact matches" in page   # off by default
+        assert "Uses an LLM call" in page and "No LLM call" in page          # one per option, shown one at a time
+        for which in ("only", "skip"):                                       # lists with an add box + button
+            assert f'id="{which}-list"' in page and f'id="{which}-new"' in page and f'id="{which}-add"' in page
         for mode in ("llm", "exact"):
             r = c.post("/api/jobs", json={"url": "https://x.test", "max_records": 1, "field_match": mode})
             assert db.get_job(r.json()["id"])["options"]["field_match"] == mode

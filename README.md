@@ -85,14 +85,18 @@ Claude for a fresh recipe.
 
 ### Choosing fields: by meaning or exact names
 
-*Only these fields* / *Leave out these fields* (`--fields` / `--exclude`) pick columns in one of two ways:
+*Only these fields* / *Leave out these fields* are lists: type a name and press **Add** (or Enter; several
+names separated by commas work too), remove one with its **×**. An empty *Only these fields* list keeps every
+field. In the terminal they are `--fields title,salary` / `--exclude description`. Names pick columns one of two ways:
 
-- **By meaning** (default; the *Match field names by meaning* checkbox, `--field-match llm`):
+- **By meaning** (default; *Only exact matches* off, `--field-match llm`):
   `pay` also finds `salary`, `firma` finds `company`, `salary` can find `salary_min` and `salary_max`.
   **Uses an LLM call** (the Claude CLI, once per scrape, again only if new columns show up), and only when
   a name you typed is not an exact column name. If Claude is unavailable, the names are used exactly as typed.
-- **Exact names** (checkbox off, `--field-match exact`): a column is kept / left out only when its name is
-  exactly what you typed. **No LLM call.**
+- **Exact names** (*Only exact matches* on, `--field-match exact`): a column is kept / left out only when its
+  name is exactly what you typed. **No LLM call.**
+
+Under the checkbox you see the description of the option that is selected.
 
 The *Filter rows…* box above the results table is separate: it shows the rows that contain the text
 (any column, ignoring case), right in the page, with no LLM call.
