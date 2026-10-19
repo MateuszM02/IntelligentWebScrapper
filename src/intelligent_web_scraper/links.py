@@ -85,13 +85,13 @@ def _key_fields(rows: list[dict[str, Any]]) -> list[str]:
         if len(texts) >= 2 and len(texts) == len(values) and len(set(texts)) == len(texts) \
                 and all(len(t) >= MIN_KEY_VALUE for t in texts):
             fields.append(name)
-    return fields
+    return sorted(fields)
 
 
 def _pattern(row: dict[str, Any], link: str, fields: list[str]) -> str | None:
     """The link with this record's id / slug values replaced by {field}, or None when none of them is in it."""
     text, found = unquote(link), False
-    for name in sorted((f for f in fields if f in row), key=lambda f: -len(str(row[f]))):
+    for name in sorted((f for f in fields if f in row), key=lambda f: (-len(str(row[f])), f)):
         value = re.escape(str(row[name]))
         text, n = re.subn(rf"(?<![^{_BOUNDARY}]){value}(?![^{_BOUNDARY}])", "{" + name + "}", text)
         found = found or n > 0
@@ -117,15 +117,16 @@ def learn_link_pattern(
         if pattern:
             patterns.append(pattern)
     for row in rows:
-        own = [f for f in fields if f in row]
-        if offer_url(row)[0] or not own:
+        if offer_url(row)[0]:
             continue
-        longest = max(own, key=lambda f: len(str(row[f])))
-        # the card holding this record's longest id / slug as a whole part ("...-1" is not in "...-10")
-        found = (_pattern(row, h, fields) for h in hrefs if str(row[longest]) in unquote(h))
-        pattern = next((p for p in found if p and "{" + longest + "}" in p), None)
-        if pattern:
-            patterns.append(pattern)
+        # The card holding one of this record's values as a whole part ("...-1" is not in "...-10"),
+        # longest value first: a title as long as the slug must not hide the slug.
+        for name in sorted((f for f in fields if f in row), key=lambda f: (-len(str(row[f])), f)):
+            found = (_pattern(row, h, fields) for h in hrefs if str(row[name]) in unquote(h))
+            pattern = next((p for p in found if p and "{" + name + "}" in p), None)
+            if pattern:
+                patterns.append(pattern)
+                break
     if not patterns:
         return None
     best, count = Counter(patterns).most_common(1)[0]
