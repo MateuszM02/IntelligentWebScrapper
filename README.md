@@ -7,6 +7,18 @@ to the Claude CLI.
 
 Desktop first (Windows, macOS, Linux). Android comes later.
 
+**Quick start** (Windows; macOS / Linux below):
+
+```powershell
+git clone https://github.com/MateuszM02/IntelligentWebScrapper
+powershell -ExecutionPolicy Bypass -File IntelligentWebScrapper\install.ps1
+intelligent-web-scraper                       # in a new terminal: opens the app in your browser
+```
+
+**Contents:** [Install](#install) · [Update](#update) · [Uninstall](#uninstall) · [Use](#use) ·
+[How it works](#how-it-works) · [Where data lives](#where-data-lives) · [Settings](#settings-environment-variables) ·
+[Safety and limits](#safety-and-limits) · [Develop](#develop) · [Roadmap](#roadmap)
+
 ## Install
 
 Everything (uv, Python 3.12, Chromium) is installed for you. At the end the installer also
@@ -37,7 +49,9 @@ The [Claude CLI](https://docs.claude.com/en/docs/claude-code) writes the extract
 new site using your subscription (no API tokens). Without it, pages that already contain
 structured data (JSON-LD), JSON files, PDF tables and sites you have scraped before still work.
 
-**Update:** `git pull` (or download the ZIP again), then run the installer again. It rebuilds
+## Update
+
+`git pull` (or download the ZIP again), then run the installer again. It rebuilds
 IntelligentWebScraper whenever the version in the folder differs from the installed one, and only reuses the
 cached build when they match. `intelligent-web-scraper --version` shows what you run. Whenever `intelligent-web-scraper` starts
 (`serve`, `scrape`, `doctor`) it checks for a newer version and says what to run, e.g.:
@@ -50,7 +64,9 @@ It compares with the folder it was installed from (you pulled but did not re-run
 with GitHub (you have not pulled yet; uses that folder's git checkout and your git login, with a
 6-second timeout, never asks for a password). `INTELLIGENT_WEB_SCRAPER_NO_UPDATE_CHECK=1` turns the GitHub part off.
 
-**Uninstall:** run the uninstaller from the same folder; it reverses the installer.
+## Uninstall
+
+Run the uninstaller from the same folder; it reverses the installer.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File IntelligentWebScrapper\uninstall.ps1
