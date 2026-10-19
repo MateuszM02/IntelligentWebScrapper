@@ -5,8 +5,9 @@ Records without one get no "url" at all, so a list without links shows no empty 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import quote, unquote, urljoin
 
 # Field names that hold the record's own address, best first. Only top-level names: nested ones
 # such as "hiringOrganization.url" belong to something else (the company).
@@ -64,3 +65,91 @@ def item_link(item: Any, base_url: str) -> str:
         if found and _usable(found.group(1)):
             return absolute(found.group(1), base_url)
     return ""
+
+
+# ------------------------------------------------------------- records that carry no link of their own
+# Structured records often hold only the offer's id or slug (bulldogjob.pl: "id": "258861-senior-...-pwc"),
+# while the page's cards link to it (/companies/jobs/258861-senior-...-pwc). The pattern those links share
+# (/companies/jobs/{id}) gives every record its address, also the ones whose card is not in the HTML.
+MIN_KEY_VALUE = 4          # shorter values ("12") also turn up in pager links (?page=12)
+_PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
+_BOUNDARY = r"/\-_.,=?&#"
+
+
+def _key_fields(rows: list[dict[str, Any]]) -> list[str]:
+    """Top-level fields that tell the records apart (ids, slugs): every record has its own value."""
+    fields = []
+    for name in {k for r in rows for k in r if "." not in k and "[" not in k}:
+        values = [r[name] for r in rows if name in r]
+        texts = [str(v) for v in values if isinstance(v, (str, int)) and not isinstance(v, bool)]
+        if len(texts) >= 2 and len(texts) == len(values) and len(set(texts)) == len(texts) \
+                and all(len(t) >= MIN_KEY_VALUE for t in texts):
+            fields.append(name)
+    return fields
+
+
+def _pattern(row: dict[str, Any], link: str, fields: list[str]) -> str | None:
+    """The link with this record's id / slug values replaced by {field}, or None when none of them is in it."""
+    text, found = unquote(link), False
+    for name in sorted((f for f in fields if f in row), key=lambda f: -len(str(row[f]))):
+        value = re.escape(str(row[name]))
+        text, n = re.subn(rf"(?<![^{_BOUNDARY}]){value}(?![^{_BOUNDARY}])", "{" + name + "}", text)
+        found = found or n > 0
+    return text if found else None
+
+
+def learn_link_pattern(
+    rows: list[dict[str, Any]], hrefs: list[str], linked: list[dict[str, Any]] = ()
+) -> str | None:
+    """The address pattern the records' links share, e.g. "/companies/jobs/{id}", or None.
+
+    Examples are the page's links (`hrefs`) that contain a record's id / slug, and records that already
+    have a link (`linked`). The pattern must be backed by at least 2 examples and most of them.
+    """
+    fields = _key_fields(rows)
+    if not fields:
+        return None
+    hrefs = list(dict.fromkeys(h for h in (_usable(h) for h in hrefs) if h))
+    patterns: list[str] = []
+    for row in linked:
+        link = offer_url(row)[0]
+        pattern = _pattern(row, link, fields) if link else None
+        if pattern:
+            patterns.append(pattern)
+    for row in rows:
+        own = [f for f in fields if f in row]
+        if offer_url(row)[0] or not own:
+            continue
+        longest = max(own, key=lambda f: len(str(row[f])))
+        # the card holding this record's longest id / slug as a whole part ("...-1" is not in "...-10")
+        found = (_pattern(row, h, fields) for h in hrefs if str(row[longest]) in unquote(h))
+        pattern = next((p for p in found if p and "{" + longest + "}" in p), None)
+        if pattern:
+            patterns.append(pattern)
+    if not patterns:
+        return None
+    best, count = Counter(patterns).most_common(1)[0]
+    return best if count >= 2 and count * 2 >= len(patterns) else None
+
+
+def fill_from_pattern(rows: list[dict[str, Any]], pattern: str | None) -> list[dict[str, Any]]:
+    """Rows without a link get the pattern's address (only when they have every field it needs)."""
+    if not pattern:
+        return rows
+    names = _PLACEHOLDER.findall(pattern)
+    out = []
+    for row in rows:
+        if not offer_url(row)[0] and all(row.get(n) not in (None, "") for n in names):
+            link = _PLACEHOLDER.sub(lambda m, r=row: quote(str(r[m.group(1)]), safe="-_.~!$&'()*+,;=:@"), pattern)
+            row = {"url": link, **{k: v for k, v in row.items() if k != "url"}}
+        out.append(row)
+    return out
+
+
+def add_links_from_cards(
+    rows: list[dict[str, Any]], hrefs: list[str], linked: list[dict[str, Any]] = ()
+) -> list[dict[str, Any]]:
+    """`rows`, those without a link given the address their cards (or `linked` records) show they have."""
+    if all(offer_url(r)[0] for r in rows):
+        return rows
+    return fill_from_pattern(rows, learn_link_pattern(rows, hrefs, linked))

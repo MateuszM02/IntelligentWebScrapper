@@ -193,3 +193,34 @@ def test_when_the_address_is_ignored_the_browser_clicks_the_later_pages_pager(db
     assert job["status"] == "done", (job["error"], messages(job))
     assert sorted(titles(items), key=lambda t: int(t.split()[-1])) == SWITCH_ALL, messages(job)
     assert any("on page 2" in m for m in messages(job))
+
+
+# ---------------------------------------------------- records that carry no link of their own
+def offer_links(site, numbers, address=lambda n: f"{9000 + n}-senior-murex-specialist-{n}"):
+    return [f"{site}/companies/jobs/{address(n)}" for n in numbers]
+
+
+def test_records_without_a_link_get_the_address_their_cards_link_to(db, site, claude):
+    """The embedded records hold "id" and "slug" but no link; the cards link to /companies/jobs/<id>-<slug>."""
+    job, items = run(db, f"{site}/more-link", claude, factory=http_only, max_pages=10)
+    assert job["status"] == "done", (job["error"], messages(job))
+    assert [i.get("url") for i in items] == offer_links(site, range(1, 49)), messages(job)
+
+
+def test_bulldogjob_records_get_their_address_and_no_graphql_type_names(db, site, claude):
+    """Like bulldogjob.pl: GraphQL records whose "id" is the address segment of the card's link."""
+    job, items = run(db, f"{site}/more-button-graphql", claude, factory=http_only, max_pages=1)
+    assert job["method"] == "embedded-json", messages(job)
+    assert [i.get("url") for i in items] == offer_links(site, range(1, 13)), messages(job)
+    assert items[0]["company.name"] == "Company 1"
+    assert not [k for i in items for k in i if "__typename" in k]
+
+
+@needs_browser
+def test_bulldogjob_records_loaded_by_show_more_get_their_address(db, site, claude):
+    """Batches 2-4 arrive as GraphQL JSON after clicks; they get their address from the same learned pattern."""
+    job, items = run(db, f"{site}/more-button-graphql", claude, max_pages=10)
+    assert job["status"] == "done", (job["error"], messages(job))
+    assert [i["position"] for i in items] == ALL, messages(job)
+    assert [i.get("url") for i in items] == offer_links(site, range(1, 49)), messages(job)
+    assert claude.calls == 0

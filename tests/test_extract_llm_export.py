@@ -51,6 +51,41 @@ def test_embedded_next_data_records():
     assert len(rows) == 5 and rows[0]["title"] == "Offer 0"
 
 
+def _embedded_page(records, links):
+    blob = json.dumps({"props": {"pageProps": {"jobs": records}}})
+    cards = "".join(f'<a href="{link}">offer</a>' for link in links)
+    pager = "".join(f'<a href="/jobs?page={n}">{n}</a>' for n in range(10, 15))
+    return f'<html><body>{cards}{pager}<script id="__NEXT_DATA__" type="application/json">{blob}</script></body></html>'
+
+
+def _job(n, **extra):
+    return {"id": f"{1000 + n}-data-engineer-{n}", "position": "Data Engineer", "company": "ACME", "city": "Remote", **extra}
+
+
+def test_embedded_records_without_links_learn_the_address_from_the_cards():
+    """Only 3 of 6 cards are in the HTML (the rest came later): the pattern they share gives every record its address."""
+    records = [_job(n) for n in range(6)]
+    rows, source = extract_structured(_embedded_page(records, [f"/companies/jobs/{1000 + n}-data-engineer-{n}" for n in range(3)]))
+    assert source == "embedded-json"
+    assert [r["url"] for r in rows] == [f"/companies/jobs/{1000 + n}-data-engineer-{n}" for n in range(6)]
+
+
+def test_no_address_is_made_up_without_cards_that_agree():
+    records = [_job(n, position=n + 10) for n in range(6)]      # "position" 10-15 also matches the pager's page=10..14
+    assert all("url" not in r for r in extract_structured(_embedded_page(records, []))[0])
+    one_card = _embedded_page(records, ["/companies/jobs/1000-data-engineer-0"])
+    assert all("url" not in r for r in extract_structured(one_card)[0])
+    # A field shared by many records ("Remote") is not an address part, even when every card contains it.
+    remote_cards = _embedded_page(records, [f"/remote/jobs/{n}" for n in range(6)])
+    assert all("url" not in r for r in extract_structured(remote_cards)[0])
+
+
+def test_records_with_their_own_link_keep_it():
+    records = [_job(n, url=f"https://acme.test/o/{n}") for n in range(4)]
+    rows, _ = extract_structured(_embedded_page(records, [f"/companies/jobs/{1000 + n}-data-engineer-{n}" for n in range(4)]))
+    assert [r["url"] for r in rows] == [f"https://acme.test/o/{n}" for n in range(4)]
+
+
 def test_plain_html_has_no_structured_data():
     assert extract_structured(listing_html("jobs", 1)) == ([], "")
 

@@ -22,6 +22,12 @@ have 6 pages (72 offers):
   more-then-pager      the address of each page (/s/page,N) works, so counting the number up reaches them all
   more-then-script-pager    the server ignores N (any /s/page,N shows page 2); only the button pager works: it loads
                 each page from a JSON API, in the browser
+
+What bulldogjob.pl's records really look like (4 pages of 12): GraphQL nodes with "__typename", the company nested, an "id"
+that is the offer's whole address segment ("258861-senior-test-automation-engineer-pwc") and no link at all; only the
+cards link to /companies/jobs/<id>. "Pokaż więcej ofert" is a button that loads each next batch as GraphQL JSON:
+
+  more-button-graphql   records without links: each one's address is learned from the cards (/companies/jobs/{id})
 """
 from __future__ import annotations
 
@@ -33,6 +39,7 @@ TOTAL = PER * PAGES
 VARIANTS = ("more-link", "more-link-added-by-script", "more-button-pointer-only", "more-button-after-cookies", "more-link-loads-json", "more-button-dead", "more-link-http-blocked")
 SWITCH = ("more-then-pager", "more-then-script-pager")
 SWITCH_PAGES = 6
+GRAPHQL = "more-button-graphql"
 
 
 def pages_of(variant: str) -> int:
@@ -53,6 +60,36 @@ def job(n: int) -> dict:
         "salary": f"{10000 + n * 100} PLN",
         "contract": "B2B",
     }
+
+
+def graphql_job(n: int) -> dict:
+    """A record the way bulldogjob.pl embeds it: no link, the address segment is its "id"."""
+    return {
+        "__typename": "Job",
+        "id": f"{9000 + n}-senior-murex-specialist-{n}",
+        "position": f"Senior Murex Specialist {n}",
+        "company": {"__typename": "Company", "name": f"Company {n}"},
+        "city": None,
+        "remote": True,
+        "technologyTags": ["Murex", "SQL"],
+    }
+
+
+def graphql_jobs_on(page: int) -> list[dict]:
+    return [graphql_job(n) for n in range((page - 1) * PER + 1, page * PER + 1)]
+
+
+def graphql_card(j: dict) -> str:
+    return (
+        f'<a class="JobListItem_item__fYh8y" href="/companies/jobs/{j["id"]}">'
+        f'<h3>{j["position"]}</h3><span>{j["company"]["name"]}</span><span>Remote</span></a>'
+    )
+
+
+GRAPHQL_CARD_JS = (
+    "function card(j){return '<a class=\"JobListItem_item__fYh8y\" href=\"/companies/jobs/'+j.id+'\">'"
+    "+'<h3>'+j.position+'</h3><span>'+j.company.name+'</span><span>Remote</span></a>';}"
+)
 
 
 def card(j: dict) -> str:
@@ -137,6 +174,15 @@ def _control_and_script(variant: str, page: int) -> tuple[str, str]:
             wire = ("document.getElementById('cc-accept').addEventListener('click',function(){"
                     "document.getElementById('cookie-consent').remove();b.addEventListener('click',more);});")
         return '<button id="more" class="more">Pokaż więcej ofert</button>', f"<script>{reveal}{wire}</script>"
+    if variant == GRAPHQL:
+        script = (
+            f"<script>{GRAPHQL_CARD_JS}var next=2,b=document.getElementById('more');"
+            "b.addEventListener('click',function(){var p=next;"
+            f"fetch('/api/{GRAPHQL}?page='+p).then(function(r){{return r.json();}}).then(function(d){{"
+            "document.getElementById('list').insertAdjacentHTML('beforeend',d.data.searchJobs.nodes.map(card).join(''));"
+            f"next=p+1;if(next>{PAGES})b.style.display='none';}});}});</script>"
+        )
+        return '<button id="more" class="more">Pokaż więcej ofert</button>', script
     if variant == "more-link-loads-json":
         script = (
             f"<script>{CARD_JS}var next=2,a=document.getElementById('more');"
@@ -151,13 +197,14 @@ def _control_and_script(variant: str, page: int) -> tuple[str, str]:
 
 
 def page_html(variant: str, page: int) -> str:
-    jobs = jobs_on(page)
+    jobs = graphql_jobs_on(page) if variant == GRAPHQL else jobs_on(page)
+    draw = graphql_card if variant == GRAPHQL else card
     data = {"props": {"pageProps": {"jobs": jobs, "page": page}}, "page": "/", "buildId": "abc123"}
     control, script = _control_and_script(variant, page)
     next_data = json.dumps(data).replace("</", "<\\/")
     return (
         f"<html><head><title>Oferty pracy IT</title></head><body>{BANNER}{NAV}"
-        f'<main><div id="list">{"".join(card(j) for j in jobs)}</div>{control}</main>{FOOTER}'
+        f'<main><div id="list">{"".join(draw(j) for j in jobs)}</div>{control}</main>{FOOTER}'
         f'<script id="__NEXT_DATA__" type="application/json">{next_data}</script>'
         # accepting the cookies just closes the banner (more-button-after-cookies additionally wires its button, see above)
         + ("" if variant == "more-button-after-cookies" else
@@ -169,11 +216,14 @@ def page_html(variant: str, page: int) -> str:
 
 def route(path: str, query: dict[str, list[str]], headers: dict[str, str] | None = None) -> tuple | None:
     """(body, content type[, status]) for the replica sites, or None when `path` is not one of them."""
+    if path == f"/api/{GRAPHQL}":
+        nodes = graphql_jobs_on(int(query.get("page", ["1"])[0]))
+        return json.dumps({"data": {"searchJobs": {"__typename": "JobsConnection", "nodes": nodes}}}), "application/json"
     m = re.match(r"^/api/(more-link-loads-json|more-then-script-pager)$", path)
     if m:
         return json.dumps({"jobs": jobs_on(int(query.get("page", ["1"])[0]))}), "application/json"
     m = re.match(r"^/([a-z-]+)(?:/s/page,(\d+))?$", path)
-    if m and m.group(1) in VARIANTS + SWITCH:
+    if m and m.group(1) in VARIANTS + SWITCH + (GRAPHQL,):
         page = int(m.group(2) or 1)
         if not 1 <= page <= pages_of(m.group(1)):
             return None                       # past the last page: 404, like a real site

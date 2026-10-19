@@ -11,6 +11,8 @@ from typing import Any
 
 from lxml import html as lxml_html
 
+from .links import add_links_from_cards
+
 RECORD_TYPES = {
     "jobposting", "product", "event", "recipe", "realestatelisting", "vehicle",
     "course", "book", "movie", "softwareapplication", "apartment", "house",
@@ -50,7 +52,7 @@ def flatten(obj: Any, prefix: str = "") -> dict[str, Any]:
     out: dict[str, Any] = {}
     if isinstance(obj, dict):
         for key, value in obj.items():
-            if key.startswith("@"):
+            if key.startswith("@") or key == "__typename":      # JSON-LD / GraphQL bookkeeping, not data
                 continue
             path = f"{prefix}.{key}" if prefix else key
             out.update(flatten(value, path))
@@ -166,12 +168,13 @@ def extract_structured(page_html: str) -> tuple[list[dict[str, Any]], str]:
         doc = lxml_html.fromstring(page_html)
     except Exception:  # noqa: BLE001
         return [], ""
+    hrefs = doc.xpath("//a/@href")
     rows = from_jsonld(doc)
     if rows:
-        return rows, "json-ld"
+        return add_links_from_cards(rows, hrefs), "json-ld"
     rows = from_embedded_json(doc)
     if rows:
-        return rows, "embedded-json"
+        return add_links_from_cards(rows, hrefs), "embedded-json"
     return [], ""
 
 
@@ -179,7 +182,8 @@ def rows_from_captured(page_html: str, like: list[dict[str, Any]] | None) -> lis
     """Records found in the JSON answers the browser pass copied into the page (`data-mm-json`).
 
     `like` = the rows read from the first page; captured lists must resemble them (same fields).
-    The biggest group of look-alike lists wins; the rows come out de-duplicated.
+    The biggest group of look-alike lists wins; the rows come out de-duplicated, and those without a
+    link get the address their cards (or the first page's linked rows) show they have.
     """
     try:
         doc = lxml_html.fromstring(page_html)
@@ -214,4 +218,4 @@ def rows_from_captured(page_html: str, like: list[dict[str, Any]] | None) -> lis
         if marker not in seen:
             seen.add(marker)
             out.append(row)
-    return out
+    return add_links_from_cards(out, doc.xpath("//a/@href"), like or [])
