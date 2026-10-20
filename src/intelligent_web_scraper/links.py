@@ -7,7 +7,9 @@ from __future__ import annotations
 import re
 from collections import Counter
 from typing import Any
-from urllib.parse import quote, unquote, urljoin
+from urllib.parse import quote, unquote, urldefrag, urljoin
+
+from lxml import html as lxml_html
 
 # Field names that hold the record's own address, best first. Only top-level names: nested ones
 # such as "hiringOrganization.url" belong to something else (the company).
@@ -154,3 +156,31 @@ def add_links_from_cards(
     if all(offer_url(r)[0] for r in rows):
         return rows
     return fill_from_pattern(rows, learn_link_pattern(rows, hrefs, linked))
+
+
+# ------------------------------------------------------------- every link of a page (`links` command)
+def page_links(page_html: str, base_url: str, limit: int = 2000) -> list[dict[str, str]]:
+    """The page's links that lead to another page: [{"url": absolute address, "text": what it says}].
+
+    Each address once (without its #fragment), with the first text found for it: the link's words, or
+    its aria-label / title / image alt when it has none.
+    """
+    try:
+        doc = lxml_html.fromstring(page_html)
+    except Exception:  # noqa: BLE001 - not HTML at all
+        return []
+    found: dict[str, str] = {}
+    for a in doc.xpath("//a[@href]"):
+        href = _usable(a.get("href"))
+        if not href:
+            continue
+        url = urldefrag(absolute(href, base_url))[0]
+        if not url.startswith(("http://", "https://")):
+            continue
+        text = " ".join(a.text_content().split()) or a.get("aria-label") or a.get("title") or \
+            next((img.get("alt") for img in a.xpath(".//img[@alt]")), "") or ""
+        if url not in found or (not found[url] and text):
+            found[url] = text.strip()[:150]
+        if len(found) >= limit:
+            break
+    return [{"url": url, "text": text} for url, text in found.items()]

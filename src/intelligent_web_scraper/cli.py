@@ -89,6 +89,68 @@ def cmd_scrape(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_links(args: argparse.Namespace) -> int:
+    """Every link of a page, as JSON: what other programs need to find their way around a website
+    (e.g. JobFinder looking for a job board's listing pages). Plain HTTP first; the browser when the
+    page is blocked, rendered by JavaScript, or shows no links without it."""
+    import json  # noqa: PLC0415
+
+    from .fetch import BrowserFetcher, FetchError, HttpFetcher, looks_like_js_shell, robots_allows, validate_url  # noqa: PLC0415
+    from .links import page_links  # noqa: PLC0415
+
+    settings = get_settings()
+    try:
+        url = validate_url(args.url)
+    except FetchError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    if not args.no_robots and not robots_allows(url, settings):
+        print(f"Error: robots.txt of this website does not allow reading {url} (--no-robots ignores it)", file=sys.stderr)
+        return 1
+
+    page, links, why = None, [], "--browser was given"
+    if not args.browser:
+        http = HttpFetcher(settings)
+        try:
+            page = http.fetch(url)
+            links = page_links(page.html, page.url)
+            if not links:
+                why = "no links over plain HTTP"
+            elif looks_like_js_shell(page.html):
+                why = "the page is rendered by JavaScript"
+            else:
+                why = ""
+        except FetchError as exc:
+            if not exc.browser_may_help:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
+            why = str(exc)
+        finally:
+            http.close()
+    if why:
+        print(f"  {why}: reading the page with the browser…", file=sys.stderr)
+        try:
+            browser = BrowserFetcher(settings)
+            try:
+                page = browser.fetch(url)
+            finally:
+                browser.close()
+            links = page_links(page.html, page.url)
+        except FetchError as exc:
+            if page is None:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
+            print(f"  The browser could not read it either ({exc}); the links from plain HTTP are used.", file=sys.stderr)
+    assert page is not None
+    result = json.dumps({"url": page.url, "tier": page.tier, "links": links}, ensure_ascii=False, indent=1)
+    if args.output:
+        Path(args.output).write_text(result, encoding="utf-8")
+    else:
+        print(result)
+    print(f"  {len(links)} links on {page.url} ({page.tier})", file=sys.stderr)
+    return 0
+
+
 def warn_if_outdated() -> None:
     from . import updates  # noqa: PLC0415
 
@@ -187,6 +249,13 @@ def build_parser() -> argparse.ArgumentParser:
     scrape.add_argument("--no-robots", action="store_true", help="Ignore robots.txt")
     scrape.add_argument("--regenerate", action="store_true", help="Ask Claude for a fresh schema")
     scrape.set_defaults(func=cmd_scrape)
+
+    links = sub.add_parser("links", help="Print every link of a page as JSON (address and text)")
+    links.add_argument("url", help="web address of the page")
+    links.add_argument("-o", "--output", help="Write the JSON to this file instead of the screen")
+    links.add_argument("--browser", action="store_true", help="Always use the headless browser")
+    links.add_argument("--no-robots", action="store_true", help="Ignore robots.txt")
+    links.set_defaults(func=cmd_links)
 
     sub.add_parser("setup", help="Download Chromium for the browser tier").set_defaults(func=cmd_setup)
     sub.add_parser("doctor", help="Check the installation").set_defaults(func=cmd_doctor)

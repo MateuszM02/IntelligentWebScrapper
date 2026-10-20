@@ -92,7 +92,15 @@ intelligent-web-scraper                      # opens the UI at http://127.0.0.1:
 intelligent-web-scraper scrape URL -n 200    # one-off from the terminal -> CSV (-n = how many records)
 intelligent-web-scraper doctor               # checks Claude CLI + browser
 intelligent-web-scraper setup                # (re)download Chromium
+intelligent-web-scraper links URL            # every link of a page, as JSON (for other programs)
 ```
+
+`links` prints `{"url": ..., "tier": "http" | "browser", "links": [{"url": ..., "text": ...}]}`: each address
+once, absolute, with the words of the link (or its aria-label / title / image alt). Plain HTTP first; the
+browser when the page is blocked, is rendered by JavaScript or shows no links without it. `-o file`
+writes the JSON to a file, `--browser` always uses the browser, `--no-robots` ignores robots.txt.
+Other programs use it to find their way around a website, e.g. JobFinder to find a job board's
+listing pages.
 
 In the UI: paste a web address, **or the path of a file or folder**, or press **Choose file…**
 (drag and drop works too), enter **how many records** you want, then **Scrape**. Under *Options*
