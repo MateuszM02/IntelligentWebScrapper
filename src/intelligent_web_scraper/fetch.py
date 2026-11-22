@@ -537,6 +537,26 @@ return { rounds: rounds, clicks: clicks, pages: viewed + batches, items: seen.si
 """
 
 
+def _cookie_at_site_root(manager) -> None:  # type: ignore[no-untyped-def]
+    """Crawl4AI gives each new browser context a `cookiesEnabled` cookie for the crawled URL, and Chromium
+    rejects the whole fetch ("Invalid cookie fields") when that URL's directory has a ';' (pracuj.pl's
+    /praca/python;kw/warszawa;wp) or is over 1 KB. Setting the cookie for the site root avoids both."""
+    setup = manager.setup_context
+
+    async def setup_context(context, crawlerRunConfig=None, is_default=False):  # type: ignore[no-untyped-def]  # noqa: N803
+        url = getattr(crawlerRunConfig, "url", None)
+        if not (isinstance(url, str) and url.startswith(("http://", "https://"))):
+            return await setup(context, crawlerRunConfig, is_default)
+        parsed = urlparse(url)
+        crawlerRunConfig.url = f"{parsed.scheme}://{parsed.netloc}/"
+        try:
+            return await setup(context, crawlerRunConfig, is_default)
+        finally:
+            crawlerRunConfig.url = url
+
+    manager.setup_context = setup_context
+
+
 class BrowserFetcher:
     """Headless Chromium through Crawl4AI. One browser stays open for a whole job."""
 
@@ -552,6 +572,7 @@ class BrowserFetcher:
         self._crawler = AsyncWebCrawler(
             config=BrowserConfig(headless=True, verbose=False, user_agent=settings.user_agent)
         )
+        _cookie_at_site_root(self._crawler.crawler_strategy.browser_manager)
         try:
             self._loop.run_until_complete(self._crawler.start())
         except Exception as exc:  # noqa: BLE001

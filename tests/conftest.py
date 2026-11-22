@@ -405,6 +405,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(JSONLD_PAGE)
         elif path == "/jsapp":
             self._send(JS_APP_PAGE)
+        elif path.startswith("/praca/"):    # pracuj.pl-style ";kw" segments, e.g. /praca/python;kw/warszawa;wp
+            self._send(JS_APP_PAGE)
         elif path == "/shell":
             self._send(SHELL_PAGE)
         elif (replica := fake_show_more_sites.route(path, query, dict(self.headers))) is not None:

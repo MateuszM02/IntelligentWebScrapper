@@ -7,6 +7,7 @@ import os
 import pytest
 
 from intelligent_web_scraper.config import get_settings
+from intelligent_web_scraper.fetch import BrowserFetcher as RealBrowserFetcher  # before conftest swaps it
 from intelligent_web_scraper.pipeline import Pipeline, ScrapeOptions
 from intelligent_web_scraper.server import _browser_status
 
@@ -25,6 +26,16 @@ def test_pipeline_escalates_from_http_to_real_browser(db, site, fake_claude):
     assert job["status"] == "done", job["error"]
     assert [i["title"] for i in items] == [f"Rendered Job {n}" for n in range(1, 5)]
     assert fake_claude.calls == 1
+
+
+@pytest.mark.parametrize("path", ["/praca/python;kw/warszawa;wp", "/praca/" + "x" * 1100 + "/warszawa"])
+def test_url_chromium_rejects_as_cookie_url_still_loads(site, path):
+    """Crawl4AI sets a cookie for the crawled URL's directory; Chromium refused one with ';' or over 1 KB."""
+    fetcher = RealBrowserFetcher(get_settings())   # a fresh browser: the cookie is set when a context is made
+    try:
+        assert "Rendered Job 4" in fetcher.fetch(site + path).html
+    finally:
+        fetcher.close()
 
 
 # --------------------------------------------- "show more" button and infinite scroll
