@@ -687,8 +687,12 @@ class BrowserFetcher:
             self._loop.close()
 
 
-def robots_allows(url: str, settings: Settings) -> bool:
-    """True if robots.txt allows fetching `url` (or can't be read)."""
+ROBOTS_AGENT = "IntelligentWebScraper"     # robots.txt rules for this name apply, else those for "*"
+
+
+def robots_rules(url: str, settings: Settings) -> RobotFileParser | None:
+    """The site's robots.txt rules; None when there are none (missing, or the site can't be reached).
+    An overloaded site (429 / 5xx) disallows everything for now, as RFC 9309 says."""
     parsed = urlparse(url)
     robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
     try:
@@ -699,12 +703,21 @@ def robots_allows(url: str, settings: Settings) -> bool:
             headers={"User-Agent": settings.user_agent},
         )
     except httpx.HTTPError:
-        return True
-    if resp.status_code >= 400:
-        return True
+        return None
     parser = RobotFileParser()
+    if resp.status_code == 429 or resp.status_code >= 500:
+        parser.disallow_all = True
+        return parser
+    if resp.status_code >= 400:
+        return None
     parser.parse(resp.text.splitlines())
-    return parser.can_fetch("*", url)
+    return parser
+
+
+def robots_allows(url: str, settings: Settings) -> bool:
+    """True if robots.txt allows fetching `url` (or there is none)."""
+    rules = robots_rules(url, settings)
+    return rules is None or rules.can_fetch(ROBOTS_AGENT, url)
 
 
 def host_key(url: str) -> str:

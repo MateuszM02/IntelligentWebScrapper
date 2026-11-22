@@ -16,8 +16,12 @@ The crawl stops at the record limit, the page limit (if set), or when nothing ne
 """
 from __future__ import annotations
 
+import threading
+import time
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Callable
+from urllib.parse import urlparse
 
 from .collect import Collector, ScrapeOptions, row_key
 from .config import Settings
@@ -25,6 +29,7 @@ from .errors import UserError
 from .extract import Extraction, Extractor
 from .fetch import (
     BOT_CHECK_WAIT_S,
+    ROBOTS_AGENT,
     BrowserUnavailable,
     FetchError,
     Fetcher,
@@ -35,7 +40,7 @@ from .fetch import (
     looks_like_bot_check,
     looks_like_js_shell,
     read_progressive_info,
-    robots_allows,
+    robots_rules,
 )
 from .pagination import Candidate, Paginator, looks_unfinished
 from .structured import rows_from_captured
@@ -50,6 +55,21 @@ GONE = (404, 410)           # the next address does not exist: the list really e
 
 class ScrapeError(UserError):
     """A user-facing failure (shown in the UI)."""
+
+
+class SiteRefused(ScrapeError):
+    """The site refused or asked to slow down. The job stops (keeping what it has) instead of pushing on:
+    retrying harder is what gets an address blocked."""
+
+
+REFUSED = {
+    401: "refused access (HTTP 401)",
+    403: "refused access (HTTP 403)",
+    429: "asked to slow down (HTTP 429 Too Many Requests)",
+    503: "is overloaded or limiting requests (HTTP 503)",
+}
+_HOST_LOCKS: dict[str, threading.Lock] = defaultdict(threading.Lock)
+_LAST_REQUEST: dict[str, float] = {}     # host -> when it was last asked, shared by jobs running at once
 
 
 @dataclass
@@ -85,17 +105,32 @@ class WebCrawl:
         self.tier = "http"                # fetcher for further pages; becomes "browser" if HTTP is refused
         self.last_status: int | None = None
         self.extraction: Extraction | None = None
+        self.robots = None                # the site's robots.txt rules, when they are respected
+        self.delay = settings.delay_s     # between requests to this site; robots.txt may ask for more
 
     # ------------------------------------------------------------------ the crawl
     def run(self) -> str:
         """Collect records; returns how they were read (shown in the UI)."""
-        if self.opts.respect_robots and not robots_allows(self.url, self.settings):
-            raise ScrapeError(
-                "robots.txt disallows this URL for automated access. Untick "
-                "'Respect robots.txt' only if you are sure you may scrape it."
-            )
+        if self.opts.respect_robots:
+            self.robots = robots_rules(self.url, self.settings)
+            if not self._allowed(self.url):
+                raise ScrapeError(
+                    "robots.txt disallows this URL for automated access. Untick "
+                    "'Respect robots.txt' only if you are sure you may scrape it."
+                )
+            asked = self.robots and self.robots.crawl_delay(ROBOTS_AGENT)
+            if asked and float(asked) > self.delay:
+                self.delay = float(asked)
+                self.log(f"robots.txt asks for {self.delay:g} s between requests; keeping to that.")
         page = self._first_page()
         method = self.extraction.method
+        try:
+            return self._more_pages(page, method)
+        except SiteRefused as exc:
+            self.log(str(exc))
+            return method
+
+    def _more_pages(self, page: Page, method: str) -> str:
         paginator = Paginator(self.extraction.schema)
         pending: Candidate | None = None          # an address the browser pass handed back
         browsed: set[str] = set()
@@ -176,7 +211,11 @@ class WebCrawl:
         a link the page itself names is tried alone."""
         for cand in candidates:
             self.visited.add(cand.url)
-            self._sleep(self.settings.delay_s)
+            if not self._allowed(cand.url):
+                self.log(f"robots.txt does not allow {cand.url}; not fetched.")
+                if authoritative:
+                    break
+                continue
             number = self.pages + 1
             self.log(f"Fetching page {number} ({cand.how})…")
             page, added = self._fetch_rows(cand.url, number, retry_empty=authoritative and not cand.guess)
@@ -248,7 +287,7 @@ class WebCrawl:
             max_pages=self.max_pages - self.pages + 1,
             pause_ms=self.settings.scroll_pause_ms,
         )
-        self._sleep(self.settings.delay_s)
+        self._pause()
         try:
             grown = browser.fetch_progressive(page.url, progressive)
         except FetchError as exc:
@@ -332,12 +371,47 @@ class WebCrawl:
             self._fetchers[tier] = self._factory(tier, self.settings)
         return self._fetchers[tier]
 
+    def _allowed(self, url: str) -> bool:
+        return self.robots is None or self.robots.can_fetch(ROBOTS_AGENT, url)
+
+    def _pause(self) -> None:
+        """Requests to one site are at least `delay` apart, also across jobs running at the same time."""
+        host = urlparse(self.url).netloc
+        with _HOST_LOCKS[host]:
+            wait = _LAST_REQUEST.get(host, float("-inf")) + self.delay - time.monotonic()
+            if wait > 0:
+                self._sleep(wait)
+            _LAST_REQUEST[host] = time.monotonic()
+
+    def _refused(self, status: int | None, browser: bool) -> None:
+        """Stop at the first sign the site objects. A page refused over plain HTTP gets one try in the
+        browser (many sites refuse non-browser clients); 429 / 503 and refusals of the browser stop."""
+        if status in REFUSED and (browser or status in (429, 503)):
+            got = f" after {self.pages} page(s); the records so far are kept" if self.pages else ""
+            raise SiteRefused(
+                f"Stopped: the site {REFUSED[status]}{got}. Pushing on is what gets an address blocked; "
+                "try again later, with fewer pages."
+            )
+
     def _get(self, tier: str, url: str) -> Page:
-        """Fetch `url`. A bot check (captcha) page is an error over HTTP; in the headless browser it opens
-        a browser window, which then serves as the browser for the rest of the job."""
-        page = self._fetcher(tier).fetch(url)
+        """Fetch `url`, paced. A refusal stops the job (see `_refused`). A bot check (captcha) page is
+        a refusal over HTTP or after page 1; on page 1 in the headless browser it opens a browser
+        window, which then serves as the browser for the rest of the job."""
+        self._pause()
+        try:
+            page = self._fetcher(tier).fetch(url)
+        except FetchError as exc:
+            self._refused(exc.status, browser=tier != "http")
+            raise
         if not looks_like_bot_check(page.html):
+            if not getattr(self._fetcher(tier), "visible", False):   # the window's status is the check's
+                self._refused(page.status, browser=tier != "http")
             return page
+        if self.pages:
+            raise SiteRefused(
+                f"Stopped: the site showed a bot check (captcha) after {self.pages} page(s), so it has noticed "
+                "the scraper. The records so far are kept; try again later, with fewer pages."
+            )
         if tier == "http":
             raise FetchError("the site answered with a bot check (captcha)")
         if getattr(self._fetchers["browser"], "visible", False):

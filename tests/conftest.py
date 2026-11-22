@@ -409,6 +409,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(JSONLD_PAGE)
         elif path == "/jsapp":
             self._send(JS_APP_PAGE)
+        elif path == "/throttled":          # page 1 is fine, then "Too Many Requests"
+            self._send(listing_html("throttled", page) if page == 1 else "slow down", status=200 if page == 1 else 429)
         elif path == "/botcheck":           # ceneo.pl: the scraper's UA always gets the check; a browser passes it
             if "human=1" in (self.headers.get("Cookie") or ""):
                 self._send(listing_html("botcheck", page))

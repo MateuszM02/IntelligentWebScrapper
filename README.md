@@ -250,9 +250,16 @@ SQLite database in your OS app-data folder (`intelligent-web-scraper`), or set `
   websites you visit can't talk to it.
 - Page content is treated as untrusted: the Claude CLI runs with every tool disabled.
 - CSV / Excel exports neutralise cells starting with `=`, `+`, `@`, `-` so scraped text can't run as a formula.
-- `robots.txt` is respected by default (a checkbox turns it off).
-- **Not magic.** Sites behind logins, captchas or serious bot protection (Cloudflare, DataDome)
-  may refuse to be scraped; there are no bypass tricks built in. No tool can scrape *any* website.
+- `robots.txt` is respected by default (a checkbox turns it off): checked for every page, and its
+  `Crawl-delay` is kept if it asks for more than the delay above.
+- **Stops instead of pushing on.** Requests to one site are spaced by the delay, also across jobs
+  running at once. The first sign a site objects ends the job and keeps what was collected: HTTP 429
+  or 503, a refusal (401 / 403) of the browser, or a bot check (captcha) after page 1. A page refused
+  over plain HTTP gets one try in the browser, because many sites refuse non-browser clients.
+- **Bot checks.** When page 1 shows a captcha to the headless browser, a browser window opens with
+  its own profile (no logins of yours); pass the check there if it asks. There are no bypass tricks
+  built in, and no tool can scrape *any* website. Don't log in to sites in that window: a ban then
+  hits your account, not just the address.
 - Uploaded files are stored in the app-data folder for 7 days and then removed.
 - Check each site's terms of use. Job listings can contain personal data (GDPR applies to you).
 

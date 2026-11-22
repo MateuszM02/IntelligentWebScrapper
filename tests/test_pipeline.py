@@ -85,6 +85,35 @@ def test_robots_txt_is_respected_and_can_be_overridden(db, site, fake_claude):
     assert job["status"] == "done" and len(items) == 4
 
 
+def test_site_asking_to_slow_down_stops_the_job_and_keeps_its_records(db, site, fake_claude):
+    from conftest import HITS
+
+    HITS.clear()
+    job, items = run(db, f"{site}/throttled", max_pages=5)
+    assert job["status"] == "done" and len(items) == 4                   # page 1 kept
+    assert any("HTTP 429" in e["msg"] for e in job["log"])
+    assert HITS.count("/throttled?page=2") == 1                          # not retried in the browser
+    job, _ = run(db, f"{site}/throttled?page=2")
+    assert job["status"] == "error" and "HTTP 429" in job["error"]
+
+
+def test_robots_txt_is_checked_for_every_page_and_its_crawl_delay_kept(db, site, fake_claude, monkeypatch):
+    from urllib.robotparser import RobotFileParser
+
+    from intelligent_web_scraper import crawl
+
+    rules = RobotFileParser()
+    rules.parse(["User-agent: IntelligentWebScraper", "Crawl-delay: 7", "Disallow: /remote?page=3"])
+    monkeypatch.setattr(crawl, "robots_rules", lambda url, settings: rules)
+    slept: list[float] = []
+    opts = ScrapeOptions(url=f"{site}/remote", max_records=BIG, max_pages=5)
+    job_id = db.create_job(opts.url, opts.to_json())
+    Pipeline(db, get_settings(), sleep=slept.append).run(job_id, opts)
+    log = " ".join(e["msg"] for e in db.get_job(job_id)["log"])
+    assert len(db.get_items(job_id)) == 8 and "robots.txt does not allow" in log    # pages 1-2, not 3
+    assert slept and all(6 < s <= 7 for s in slept)
+
+
 def test_http_errors_are_reported(db, site, fake_claude):
     job, _ = run(db, f"{site}/missing")
     assert job["status"] == "error" and "404" in job["error"]
