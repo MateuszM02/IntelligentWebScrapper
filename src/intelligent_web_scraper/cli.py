@@ -95,7 +95,9 @@ def cmd_links(args: argparse.Namespace) -> int:
     page is blocked, rendered by JavaScript, or shows no links without it."""
     import json  # noqa: PLC0415
 
-    from .fetch import BrowserFetcher, FetchError, HttpFetcher, looks_like_js_shell, robots_allows, validate_url  # noqa: PLC0415
+    from .fetch import (  # noqa: PLC0415
+        BrowserFetcher, FetchError, HttpFetcher, looks_like_bot_check, looks_like_js_shell, robots_allows, validate_url,
+    )
     from .links import page_links  # noqa: PLC0415
 
     settings = get_settings()
@@ -130,11 +132,16 @@ def cmd_links(args: argparse.Namespace) -> int:
     if why:
         print(f"  {why}: reading the page with the browser…", file=sys.stderr)
         try:
-            browser = BrowserFetcher(settings)
-            try:
-                page = browser.fetch(url)
-            finally:
-                browser.close()
+            for visible in (False, True):
+                browser = BrowserFetcher(settings, visible=visible)
+                try:
+                    page = browser.fetch(url)
+                finally:
+                    browser.close()
+                if not looks_like_bot_check(page.html):
+                    break
+                if not visible:
+                    print("  The site shows a bot check (captcha): opening a browser window, pass it there if asked…", file=sys.stderr)
             links = page_links(page.html, page.url)
         except FetchError as exc:
             if page is None:

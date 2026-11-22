@@ -38,6 +38,23 @@ def test_url_chromium_rejects_as_cookie_url_still_loads(site, path):
         fetcher.close()
 
 
+def test_bot_check_opens_a_window_that_waits_for_the_person(db, site, fake_claude):
+    """ceneo.pl: HTTP and the headless scraper always get a captcha; the window gets through, every page."""
+    job, items = run_real(db, f"{site}/botcheck", max_pages=3)
+    assert job["status"] == "done", job["error"]
+    assert [i["title"] for i in items] == [f"Python Developer {n}" for n in range(1, 13)]
+    log = " ".join(e["msg"] for e in job["log"])
+    assert "bot check (captcha)" in log and "Opening a browser window" in log and fake_claude.calls == 1
+
+
+def test_bot_check_is_not_mistaken_for_a_page():
+    from intelligent_web_scraper.fetch import looks_like_bot_check
+    from conftest import BOT_CHECK_PAGE, listing_html
+
+    assert looks_like_bot_check(BOT_CHECK_PAGE)
+    assert not looks_like_bot_check(listing_html("jobs", 1).replace("<main>", '<div class="g-recaptcha"></div><main>'))
+
+
 # --------------------------------------------- "show more" button and infinite scroll
 def run_real(db, url, **kw):
     kw.setdefault("max_records", 1000)

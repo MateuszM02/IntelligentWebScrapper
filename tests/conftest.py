@@ -334,7 +334,11 @@ setTimeout(function () {
 }, 100);
 </script></body></html>"""
 
-SHELL_PAGE = "<html><head><title>app</title></head><body><div id='root'></div><script>1</script></body></html>"
+BOT_CHECK_PAGE = """<html><head><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script></head>
+<body><div class="card-form captcha-bot"><form method="post" action="/Captcha/Add"><div class="cf-turnstile"></div>
+<button type="submit">Przejdź dalej</button></form></div></body></html>"""
+
+SHELL_PAGE ="<html><head><title>app</title></head><body><div id='root'></div><script>1</script></body></html>"
 ROBOTS_BLOCKED = "User-agent: *\nDisallow: /private\n"
 
 
@@ -405,6 +409,14 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(JSONLD_PAGE)
         elif path == "/jsapp":
             self._send(JS_APP_PAGE)
+        elif path == "/botcheck":           # ceneo.pl: the scraper's UA always gets the check; a browser passes it
+            if "human=1" in (self.headers.get("Cookie") or ""):
+                self._send(listing_html("botcheck", page))
+            elif "IntelligentWebScraper" in (self.headers.get("User-Agent") or ""):
+                self._send(BOT_CHECK_PAGE)
+            else:   # the person passes the check: a cookie, then the page reloads
+                self._send(BOT_CHECK_PAGE.replace("</body>", "<script>setTimeout(() => {"
+                           "document.cookie = 'human=1; path=/'; location.reload(); }, 1500)</script></body>"))
         elif path.startswith("/praca/"):    # pracuj.pl-style ";kw" segments, e.g. /praca/python;kw/warszawa;wp
             self._send(JS_APP_PAGE)
         elif path == "/shell":
@@ -511,6 +523,7 @@ def quick_timing(monkeypatch):
     """The local test sites answer at once: no politeness delay, short waits for scripts to react."""
     monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_DELAY", "0")
     monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS", "200")
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_HIDE_WINDOW", "1")    # the bot-check "window" runs headless
 
 
 @pytest.fixture(scope="session")
@@ -535,7 +548,11 @@ def reuse_one_browser(_one_browser, monkeypatch):
     class SharedBrowser:
         tier = "browser"
 
-        def __init__(self, settings):
+        def __init__(self, settings, visible=False):
+            if visible:                                 # its own browser (saved profile), closed with the job
+                self._fetcher = real(settings, visible=True)
+                self.close = self._fetcher.close
+                return
             if "error" in _one_browser:
                 raise _one_browser["error"]
             if "fetcher" not in _one_browser:

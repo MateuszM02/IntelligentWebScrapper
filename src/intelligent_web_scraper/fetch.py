@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import html as html_lib
 import json
+import os
 import re
 from dataclasses import dataclass
 from typing import Protocol
@@ -13,7 +14,7 @@ from urllib.robotparser import RobotFileParser
 import httpx
 from lxml import html as lxml_html
 
-from .config import Settings
+from .config import Settings, data_dir
 
 
 class FetchError(RuntimeError):
@@ -128,6 +129,19 @@ def visible_text_len(page_html: str) -> int:
 def looks_like_js_shell(page_html: str) -> bool:
     """Little real text in the HTML usually means the content is rendered by JavaScript."""
     return visible_text_len(page_html) < 600
+
+
+# Cloudflare Turnstile / "Just a moment", DataDome, reCAPTCHA, hCaptcha and home-made captcha boxes.
+BOT_CHECK = re.compile(r"challenges\.cloudflare\.com|cf-chl-|captcha-delivery\.com|class=\"[^\"]*(captcha|cf-turnstile)", re.I)
+BOT_CHECK_GONE_JS = """() => !!document.body && (document.body.innerText.length > 800 || !document.querySelector(
+  'script[src*="challenges.cloudflare.com"], iframe[src*="challenges.cloudflare.com"], [id^="cf-chl"], '
+  + 'iframe[src*="captcha-delivery.com"], [class*="captcha"], .cf-turnstile'))"""
+BOT_CHECK_WAIT_S = 300
+
+
+def looks_like_bot_check(page_html: str) -> bool:
+    """A short page whose content is a captcha or a "checking your browser" challenge."""
+    return visible_text_len(page_html) < 800 and bool(BOT_CHECK.search(page_html))
 
 
 class HttpFetcher:
@@ -557,22 +571,47 @@ def _cookie_at_site_root(manager) -> None:  # type: ignore[no-untyped-def]
     manager.setup_context = setup_context
 
 
+async def _wait_out_bot_check(page, **_):  # type: ignore[no-untyped-def]
+    """After each page load in the window: give the person time to pass a bot check. Unlike Crawl4AI's
+    `wait_for`, Playwright's wait survives the reload / redirect that passing the check causes."""
+    try:
+        await page.wait_for_function(BOT_CHECK_GONE_JS, timeout=BOT_CHECK_WAIT_S * 1000, polling=500)
+        await page.wait_for_load_state("load")
+    except Exception:  # noqa: BLE001 - not passed in time: the caller sees the check page and says so
+        pass
+    return page
+
+
 class BrowserFetcher:
-    """Headless Chromium through Crawl4AI. One browser stays open for a whole job."""
+    """Chromium through Crawl4AI. One browser stays open for a whole job.
+
+    Headless by default. `visible=True` opens a window with a saved profile and the browser's own
+    identity instead: sites that show a bot check to the headless scraper often let it through, a check
+    the person passes there is waited for, and the profile keeps the cookie that proves it."""
 
     tier = "browser"
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, visible: bool = False) -> None:
         try:
             from crawl4ai import AsyncWebCrawler, BrowserConfig  # noqa: PLC0415
         except ImportError as exc:  # pragma: no cover - depends on the install
             raise BrowserUnavailable("crawl4ai is not installed") from exc
-        self._settings = settings
+        self._settings, self.visible = settings, visible
         self._loop = asyncio.new_event_loop()
+        window = {}
+        if visible:
+            window = {
+                "headless": os.environ.get("INTELLIGENT_WEB_SCRAPER_HIDE_WINDOW") == "1",   # tests
+                "use_persistent_context": True,
+                "user_data_dir": str(data_dir() / "browser-profile"),
+                "user_agent": "",    # the browser's own: sites (ceneo.pl) re-challenge the scraper's UA forever
+            }
         self._crawler = AsyncWebCrawler(
-            config=BrowserConfig(headless=True, verbose=False, user_agent=settings.user_agent)
+            config=BrowserConfig(**{"headless": True, "verbose": False, "user_agent": settings.user_agent, **window})
         )
         _cookie_at_site_root(self._crawler.crawler_strategy.browser_manager)
+        if visible:
+            self._crawler.crawler_strategy.set_hook("after_goto", _wait_out_bot_check)
         try:
             self._loop.run_until_complete(self._crawler.start())
         except Exception as exc:  # noqa: BLE001
@@ -587,7 +626,7 @@ class BrowserFetcher:
             result = self._loop.run_until_complete(self._crawler.arun(url=url, config=config))
         except Exception as exc:  # noqa: BLE001
             raise FetchError(f"Browser fetch failed: {exc}") from exc
-        if not result.success:
+        if not result.success and not looks_like_bot_check(result.html or ""):   # the crawl handles bot checks
             raise FetchError(f"Browser fetch failed: {result.error_message or 'unknown error'}")
         return Page(
             url=result.redirected_url or url,

@@ -24,6 +24,7 @@ from .config import Settings
 from .errors import UserError
 from .extract import Extraction, Extractor
 from .fetch import (
+    BOT_CHECK_WAIT_S,
     BrowserUnavailable,
     FetchError,
     Fetcher,
@@ -31,6 +32,7 @@ from .fetch import (
     Progressive,
     ProgressiveInfo,
     host_key,
+    looks_like_bot_check,
     looks_like_js_shell,
     read_progressive_info,
     robots_allows,
@@ -139,9 +141,9 @@ class WebCrawl:
         last_error = ""
         for tier in tiers:
             try:
-                fetcher = self._fetcher(tier)
+                self._fetcher(tier)
                 self.log(f"Fetching page 1 with the {tier} tier…")
-                page = fetcher.fetch(self.url)
+                page = self._get(tier, self.url)
             except BrowserUnavailable as exc:
                 last_error = str(exc)
                 self.log(f"Browser tier unavailable: {exc}")
@@ -202,7 +204,7 @@ class WebCrawl:
             try:
                 if index:
                     self.log(f"Page {number}: trying the browser for it.")
-                page = self._fetcher(tier).fetch(url)
+                page = self._get(tier, url)
                 self.last_status = page.status
             except BrowserUnavailable:
                 break
@@ -330,9 +332,29 @@ class WebCrawl:
             self._fetchers[tier] = self._factory(tier, self.settings)
         return self._fetchers[tier]
 
+    def _get(self, tier: str, url: str) -> Page:
+        """Fetch `url`. A bot check (captcha) page is an error over HTTP; in the headless browser it opens
+        a browser window, which then serves as the browser for the rest of the job."""
+        page = self._fetcher(tier).fetch(url)
+        if not looks_like_bot_check(page.html):
+            return page
+        if tier == "http":
+            raise FetchError("the site answered with a bot check (captcha)")
+        if getattr(self._fetchers["browser"], "visible", False):
+            raise FetchError(f"The bot check (captcha) was not passed within {BOT_CHECK_WAIT_S // 60} minutes.", status=403)
+        self.log(
+            "The site shows a bot check (captcha) to the headless browser. Opening a browser window: if it asks, "
+            f"pass the check there and leave the window open; the scrape continues by itself (waits up to {BOT_CHECK_WAIT_S // 60} minutes)."
+        )
+        self._fetchers.pop("browser").close()
+        self._fetchers["browser"] = self._factory("window", self.settings)
+        return self._get("browser", url)
+
 
 def default_fetcher_factory(tier: str, settings: Settings) -> Fetcher:
     from .fetch import BrowserFetcher, HttpFetcher  # noqa: PLC0415
 
-    return BrowserFetcher(settings) if tier == "browser" else HttpFetcher(settings)
+    if tier == "http":
+        return HttpFetcher(settings)
+    return BrowserFetcher(settings, visible=tier == "window")
 
