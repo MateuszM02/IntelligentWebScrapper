@@ -86,6 +86,17 @@ def test_records_with_their_own_link_keep_it():
     assert [r["url"] for r in rows] == [f"https://acme.test/o/{n}" for n in range(4)]
 
 
+def test_slug_links_take_the_address_the_cards_show():
+    """nofluffjobs.com: "url" holds only the slug; the offer is /pl/job/{slug}, not /pl/{slug} (a search page)."""
+    records = [_job(n, url=f"data-engineer-acme-{n}") for n in range(5)]
+    rows, _ = extract_structured(_embedded_page(records, [f"/pl/job/data-engineer-acme-{n}" for n in range(2)]))
+    assert [r["url"] for r in rows] == [f"/pl/job/data-engineer-acme-{n}" for n in range(5)]
+    assert all("_link_slug" not in r for r in rows)
+    # Without cards that agree, the slug stays as it was.
+    rows, _ = extract_structured(_embedded_page(records, []))
+    assert [r["url"] for r in rows] == [f"data-engineer-acme-{n}" for n in range(5)]
+
+
 def test_plain_html_has_no_structured_data():
     assert extract_structured(listing_html("jobs", 1)) == ([], "")
 

@@ -149,13 +149,33 @@ def fill_from_pattern(rows: list[dict[str, Any]], pattern: str | None) -> list[d
     return out
 
 
+_SLUG = "_link_slug"
+
+
+def _slug_link_key(row: dict[str, Any]) -> str | None:
+    """The field whose link is only a slug ("senior-dev-acme": no path, no address), if any."""
+    key = offer_url(row)[1]
+    return key if key and not any(c in str(row[key]) for c in "/:?#.") else None
+
+
 def add_links_from_cards(
     rows: list[dict[str, Any]], hrefs: list[str], linked: list[dict[str, Any]] = ()
 ) -> list[dict[str, Any]]:
-    """`rows`, those without a link given the address their cards (or `linked` records) show they have."""
-    if all(offer_url(r)[0] for r in rows):
+    """`rows`, those without a link given the address their cards (or `linked` records) show they have.
+
+    A link that is only a slug counts as none: nofluffjobs.com's records say "url": "senior-dev-acme" while
+    the offer lives at /pl/job/senior-dev-acme (next to the list page, /pl/senior-dev-acme, is a search).
+    It stays as it was when the cards show no pattern.
+    """
+    keys = [_slug_link_key(r) for r in rows]
+    parked = [r if k is None else {**{n: v for n, v in r.items() if n != k}, _SLUG: r[k]} for r, k in zip(rows, keys)]
+    if all(offer_url(r)[0] for r in parked):
         return rows
-    return fill_from_pattern(rows, learn_link_pattern(rows, hrefs, linked))
+    filled = fill_from_pattern(parked, learn_link_pattern(parked, hrefs, linked))
+    return [
+        new if k is None else {n: v for n, v in new.items() if n != _SLUG} if offer_url(new)[0] else old
+        for old, new, k in zip(rows, filled, keys)
+    ]
 
 
 # ------------------------------------------------------------- every link of a page (`links` command)
