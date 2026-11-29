@@ -6,7 +6,7 @@ IntelligentWebScraper (a desktop Python tool) by MateuszM02.
 
 - **Push without asking**, but only after the change is verified: the tests pass and the change itself
   was checked working (e.g. a real run of the CLI / app, not just the unit tests). Say what was verified.
-- **Commit as the owner**: `MateuszM02 <96058912+MateuszM02@users.noreply.github.com>`. Do not rewrite commits to another
+- **Commit as the owner**: MateuszM02, with the e-mail from git config. Do not rewrite commits to another
   author, even if a hook suggests it.
 - One logical change per commit; the message says what changed and why.
 
