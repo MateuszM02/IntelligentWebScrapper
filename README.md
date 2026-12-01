@@ -265,7 +265,8 @@ SQLite database in your OS app-data folder (`intelligent-web-scraper`), or set `
 - The UI listens on `127.0.0.1` only and rejects requests with a foreign `Host`/`Origin`, so
   websites you visit can't talk to it.
 - Page content is treated as untrusted, and the AI gets our own system prompt, not its CLI's (which
-  carries your folders and CLAUDE.md / AGENTS.md files). Claude runs with every tool disabled; Codex in a
+  carries your folders and CLAUDE.md / AGENTS.md files). Claude runs with every tool disabled, MCP servers
+  and CLAUDE.md files included; Codex in a
   read-only sandbox, in an empty folder, without its shell tool, your config.toml or MCP servers; Gemini
   is a plain API call with no tools.
 - CSV / Excel exports neutralise cells starting with `=`, `+`, `@`, `-` so scraped text can't run as a formula.

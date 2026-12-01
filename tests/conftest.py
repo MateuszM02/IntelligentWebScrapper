@@ -450,7 +450,7 @@ def fake_claude(tmp_path, monkeypatch):
     mode_file.write_text("good")
     script = tmp_path / "fake_claude.py"
     script.write_text(
-        "import sys, json, pathlib, re\n"
+        "import sys, json, os, pathlib, re\n"
         f"mode = pathlib.Path({str(mode_file)!r}).read_text().strip()\n"
         "if sys.argv[1:3] == ['auth', 'status']:\n"
         "    print(json.dumps({'loggedIn': mode != 'loggedout'})); sys.exit(0)\n"
@@ -462,7 +462,7 @@ def fake_claude(tmp_path, monkeypatch):
         "counter.write_text(str(n))\n"
         "data = sys.stdin.buffer.read().decode('utf-8')\n"
         f"pathlib.Path({str(stdin_dump)!r}).write_text(data, encoding='utf-8')\n"
-        f"pathlib.Path({str(argv_dump)!r}).write_text(json.dumps(sys.argv[1:]), encoding='utf-8')\n"
+        f"pathlib.Path({str(argv_dump)!r}).write_text(json.dumps(sys.argv[1:] + ['CLAUDE_MDS_OFF=' + os.environ.get('CLAUDE_CODE_DISABLE_CLAUDE_MDS', '')]), encoding='utf-8')\n"
         f"good = json.loads({json.dumps(json.dumps(GOOD_SCHEMA))})\n"
         f"bad = json.loads({json.dumps(json.dumps(BAD_SCHEMA))})\n"
         "if mode == 'fail':\n"

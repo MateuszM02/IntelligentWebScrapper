@@ -177,7 +177,8 @@ def test_generate_schema_uses_cli_with_tools_disabled(fake_claude):
     schema = llm.generate_schema("http://s.test/jobs", listing_html("jobs", 1))
     assert schema["item_selector"] == "div.job"
     argv = fake_claude.last_argv
-    assert argv[argv.index("--tools") + 1] == ""          # every tool disabled
+    assert argv[argv.index("--tools") + 1] == "" and "--strict-mcp-config" in argv   # no tools, MCP ones neither
+    assert argv[-1] == "CLAUDE_MDS_OFF=1"                  # (the fake's note) no CLAUDE.md files either
     assert "--no-session-persistence" in argv
     assert argv[argv.index("--model") + 1] == "sonnet"
     assert "Python Developer 1" in fake_claude.last_stdin   # page went in via stdin

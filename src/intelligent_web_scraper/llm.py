@@ -7,6 +7,7 @@ servers; Gemini: a plain API call), so text inside a page can't make it do anyth
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -75,10 +76,11 @@ def _cli(s: Settings) -> tuple[str, str]:
     return exe, name
 
 
-def _run(cmd: list[str], stdin_text: str, s: Settings, name: str, cwd: Path | None = None):
+def _run(cmd: list[str], stdin_text: str, s: Settings, name: str, cwd: Path | None = None,
+         env: dict[str, str] | None = None):
     try:
         return subprocess.run(cmd, input=stdin_text, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=s.llm_timeout_s, cwd=cwd)
+                              errors="replace", timeout=s.llm_timeout_s, cwd=cwd, env=env)
     except subprocess.TimeoutExpired as exc:
         raise LLMError(f"{name} timed out after {s.llm_timeout_s}s") from exc
     except OSError as exc:
@@ -87,8 +89,11 @@ def _run(cmd: list[str], stdin_text: str, s: Settings, name: str, cwd: Path | No
 
 def _claude(text: str, model: str, system: str, s: Settings) -> tuple[str, dict[str, int]]:
     exe, name = _cli(s)
-    proc = _run([exe, "-p", TASK, "--model", model, "--system-prompt", system, "--tools", "",
-                 "--no-session-persistence", "--output-format", "json"], text, s, name)
+    # --tools "" disables only the built-in tools: --strict-mcp-config keeps the user's MCP servers' tools out
+    # too, and CLAUDE_CODE_DISABLE_CLAUDE_MDS their CLAUDE.md files (together about 25k tokens per call less).
+    proc = _run([exe, "-p", TASK, "--model", model, "--system-prompt", system, "--tools", "", "--strict-mcp-config",
+                 "--no-session-persistence", "--output-format", "json"], text, s, name,
+                env={**os.environ, "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"})
     try:
         reply = json.loads(proc.stdout)
     except json.JSONDecodeError:
