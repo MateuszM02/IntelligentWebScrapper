@@ -53,12 +53,12 @@ def box(tmp_path):
     return {"bin": bin_dir, "log": log, "home": tmp_path / "home"}
 
 
-def run_extras(box, *, env_extra=None, stdin=subprocess.DEVNULL, session=True):
+def run_extras(box, *, env_extra=None, stdin=subprocess.DEVNULL, session=True, provider="claude"):
     (box["home"]).mkdir(exist_ok=True)
     env = {"PATH": str(box["bin"]), "HOME": str(box["home"]), "INTELLIGENT_WEB_SCRAPER_INSTALL_SOURCE_ONLY": "1"}
     env.update(env_extra or {})
     proc = subprocess.run(
-        [str(box["bin"] / "sh"), "-c", f'. "{SCRIPT}"; offer_extras'],
+        [str(box["bin"] / "sh"), "-c", f'. "{SCRIPT}"; offer_extras {provider}'],
         env=env, stdin=stdin, capture_output=True, text=True, timeout=60, start_new_session=session,
     )
     calls = box["log"].read_text(encoding="utf-8").splitlines() if box["log"].exists() else []
@@ -74,6 +74,17 @@ def test_auto_install_adds_git_and_claude_but_never_starts_login(box):
     assert "claude auth login" not in calls          # opens a browser: only ever started by a person
     assert "claude auth login" in proc.stdout
     assert "Git installed" in proc.stdout and "Claude CLI installed" in proc.stdout
+
+
+def test_the_chosen_ai_decides_which_cli_is_offered(box):
+    _exe(box["bin"] / "git", "echo git version 9\n")
+    auto = {"INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL": "1"}
+    proc, calls = run_extras(box, env_extra=auto, provider="chatgpt")
+    assert any(c.startswith("curl") and "chatgpt.com/codex/install.sh" in c for c in calls), calls
+    assert "Codex CLI" in proc.stdout and "claude.ai" not in " ".join(calls)
+    box["log"].unlink()
+    proc, calls = run_extras(box, env_extra=auto, provider="gemini")    # an API key, no CLI
+    assert proc.returncode == 0 and calls == []
 
 
 def test_nothing_is_installed_without_a_person_to_ask(box):
@@ -94,7 +105,7 @@ def run_with_answers(box, answers):
     master, slave = pty.openpty()
     env = {"PATH": str(box["bin"]), "HOME": str(box["home"]), "INTELLIGENT_WEB_SCRAPER_INSTALL_SOURCE_ONLY": "1"}
     proc = subprocess.Popen(
-        [str(box["bin"] / "sh"), "-c", f'. "{SCRIPT}"; offer_extras'],
+        [str(box["bin"] / "sh"), "-c", f'. "{SCRIPT}"; offer_extras claude'],
         env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True, close_fds=True,
     )
     os.close(slave)
@@ -158,7 +169,7 @@ def test_custom_claude_install_command(box):
     marker = box["log"].parent / "custom_ran"
     proc, _ = run_extras(box, env_extra={
         "INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL": "1", "INTELLIGENT_WEB_SCRAPER_NO_EXTRAS": "0",
-        "INTELLIGENT_WEB_SCRAPER_CLAUDE_INSTALL_CMD": f'touch "{marker}"',
+        "INTELLIGENT_WEB_SCRAPER_LLM_INSTALL_CMD": f'touch "{marker}"',
     })
     assert marker.exists()
 
@@ -208,13 +219,13 @@ def test_powershell_extras_install_claude_and_stay_quiet_without_a_person(box):
             "INTELLIGENT_WEB_SCRAPER_INSTALL_SOURCE_ONLY": "1", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1"}
     box["home"].mkdir(exist_ok=True)
     # Nobody to ask: nothing is installed.
-    quiet = subprocess.run([PWSH, "-NoProfile", "-Command", f". '{PS1}'; Invoke-Extras"], env=base,
+    quiet = subprocess.run([PWSH, "-NoProfile", "-Command", f". '{PS1}'; Invoke-Extras claude"], env=base,
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     assert "Skipped" in quiet.stdout and not (box["bin"] / "claude").exists()
     # Automatic mode with a custom install command (no Git: the sandbox cannot download it).
     auto = dict(base, INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL="1", INTELLIGENT_WEB_SCRAPER_NO_GIT_TEST="1",
-                INTELLIGENT_WEB_SCRAPER_CLAUDE_INSTALL_CMD=f"cp '{fake}' '{box['bin']}/claude'")
-    cmd = f". '{PS1}'; $env:PATH = '{box['bin']}:' + $env:PATH; function Test-Command($n) {{ if ($n -eq 'git') {{ $true }} else {{ [bool](Get-Command $n -ErrorAction SilentlyContinue) }} }}; Invoke-Extras"
+                INTELLIGENT_WEB_SCRAPER_LLM_INSTALL_CMD=f"cp '{fake}' '{box['bin']}/claude'")
+    cmd = f". '{PS1}'; $env:PATH = '{box['bin']}:' + $env:PATH; function Test-Command($n) {{ if ($n -eq 'git') {{ $true }} else {{ [bool](Get-Command $n -ErrorAction SilentlyContinue) }} }}; Invoke-Extras claude"
     done = subprocess.run([PWSH, "-NoProfile", "-Command", cmd], env=auto, stdin=subprocess.DEVNULL,
                           capture_output=True, text=True, timeout=120)
     assert "Claude CLI installed" in done.stdout, done.stdout + done.stderr

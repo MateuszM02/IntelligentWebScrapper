@@ -41,6 +41,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     env:
       INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER: "1"
+      INTELLIGENT_WEB_SCRAPER_PROVIDER: "claude"   # the AI the installers would otherwise ask for
     steps:
       - uses: actions/checkout@v4
       - name: Run install.sh (also installs the Claude CLI)

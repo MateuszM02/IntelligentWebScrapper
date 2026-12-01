@@ -454,6 +454,9 @@ def fake_claude(tmp_path, monkeypatch):
         f"mode = pathlib.Path({str(mode_file)!r}).read_text().strip()\n"
         "if sys.argv[1:3] == ['auth', 'status']:\n"
         "    print(json.dumps({'loggedIn': mode != 'loggedout'})); sys.exit(0)\n"
+        "_print = print\n"
+        "def print(text):  # replies come wrapped, as `claude -p --output-format json` prints them\n"
+        "    _print(json.dumps({'result': text, 'usage': {'input_tokens': 10, 'output_tokens': 5}}))\n"
         f"counter = pathlib.Path({str(counter)!r})\n"
         "n = int(counter.read_text() or 0) + 1 if counter.exists() else 1\n"
         "counter.write_text(str(n))\n"
@@ -491,6 +494,7 @@ def fake_claude(tmp_path, monkeypatch):
         launcher.write_text(f"#!{sys.executable}\n" + script.read_text())
         launcher.chmod(launcher.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN", str(launcher))
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_PROVIDER", "claude")
 
     class Fake:
         def set_mode(self, mode: str) -> None:

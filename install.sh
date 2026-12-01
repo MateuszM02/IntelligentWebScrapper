@@ -7,15 +7,16 @@
 # No git yet? Download the repository as a ZIP from GitHub, unzip it and run this script.
 #
 # Installs uv (if missing), then IntelligentWebScraper into its own isolated Python environment,
-# then downloads Chromium for JavaScript-heavy sites. At the end it offers to install Git and
-# the Claude CLI if they are missing, and to log in to Claude.
+# then downloads Chromium for JavaScript-heavy sites. Then it asks which AI to use (Claude, ChatGPT
+# or Gemini), and offers to install Git and that AI's CLI if they are missing, and to log in.
 # Safe to re-run to update (git pull first). uninstall.sh removes it all again.
 #
 # Environment variables:
+#   INTELLIGENT_WEB_SCRAPER_PROVIDER             claude, chatgpt or gemini: use it without asking
 #   INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER=1       skip the Chromium download
-#   INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL=1       install Git / Claude CLI without asking
-#   INTELLIGENT_WEB_SCRAPER_NO_EXTRAS=1          never offer Git / Claude CLI
-#   INTELLIGENT_WEB_SCRAPER_CLAUDE_INSTALL_CMD   replace the official Claude CLI install command
+#   INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL=1       install Git / the AI's CLI without asking
+#   INTELLIGENT_WEB_SCRAPER_NO_EXTRAS=1          never offer Git / the AI's CLI
+#   INTELLIGENT_WEB_SCRAPER_LLM_INSTALL_CMD      replace the official install command of the AI's CLI
 set -eu
 
 tool_bin="$HOME/.local/bin"
@@ -57,18 +58,36 @@ install_git() {
   fi
 }
 
-install_claude() {
-  if [ -n "${INTELLIGENT_WEB_SCRAPER_CLAUDE_INSTALL_CMD:-}" ]; then sh -c "$INTELLIGENT_WEB_SCRAPER_CLAUDE_INSTALL_CMD"; return; fi
-  have curl || { echo "curl is needed to install the Claude CLI." >&2; return 1; }
-  curl -fsSL https://claude.ai/install.sh | bash
+# The CLI of the chosen AI ($1: claude or chatgpt; Gemini needs none, only an API key): sets
+# cli, name, install (its official install command) and login.
+pick_cli() {
+  case "$1" in
+    claude) cli=claude name="Claude CLI" install="curl -fsSL https://claude.ai/install.sh | bash" login="claude auth login" ;;
+    chatgpt) cli=codex name="Codex CLI" install="curl -fsSL https://chatgpt.com/codex/install.sh | sh" login="codex login" ;;
+    *) return 1 ;;
+  esac
 }
 
-claude_logged_in() {
+install_cli() {
+  if [ -n "${INTELLIGENT_WEB_SCRAPER_LLM_INSTALL_CMD:-}" ]; then sh -c "$INTELLIGENT_WEB_SCRAPER_LLM_INSTALL_CMD"; return; fi
+  have curl || { echo "curl is needed to install the $name." >&2; return 1; }
+  sh -c "$install"
+}
+
+cli_logged_in() {
+  if [ "$cli" = codex ]; then codex login status >/dev/null 2>&1; return; fi
   out="$(claude auth status 2>/dev/null || true)"
   case "$out" in *'"loggedIn": true'*|*'"loggedIn":true'*) return 0 ;; esac
   return 1
 }
 
+# Asks which AI to use (unless INTELLIGENT_WEB_SCRAPER_PROVIDER says it, or an earlier install chose one).
+choose_provider() {
+  if [ ! -t 0 ] && (: </dev/tty) 2>/dev/null; then intelligent-web-scraper provider --setup </dev/tty || true
+  else intelligent-web-scraper provider --setup || true; fi
+}
+
+# $1: the chosen AI (claude, chatgpt or gemini).
 offer_extras() {
   [ "${INTELLIGENT_WEB_SCRAPER_NO_EXTRAS:-0}" = "1" ] && return 0
   if ! have git; then
@@ -80,26 +99,27 @@ offer_extras() {
       echo "Skipped. Without Git you can update by downloading the ZIP from GitHub again."
     fi
   fi
-  if ! have claude; then
+  pick_cli "${1:-}" || return 0
+  if ! have "$cli"; then
     echo
-    echo "The Claude CLI is not installed. IntelligentWebScraper uses it once per new website (it uses your Claude subscription)."
-    if confirm "Install the Claude CLI now?"; then
-      install_claude || echo "Claude CLI install failed. Try: curl -fsSL https://claude.ai/install.sh | bash" >&2
+    echo "The $name is not installed. IntelligentWebScraper uses it once per new website (it uses your subscription)."
+    if confirm "Install the $name now?"; then
+      install_cli || echo "$name install failed. Try: $install" >&2
       hash -r 2>/dev/null || true
-      if have claude; then echo "Claude CLI installed: $(claude --version 2>/dev/null || echo ok)"; fi
+      if have "$cli"; then echo "$name installed: $($cli --version 2>/dev/null || echo ok)"; fi
     else
-      echo "Skipped. Install later with: curl -fsSL https://claude.ai/install.sh | bash"
+      echo "Skipped. Install later with: $install"
     fi
   fi
-  if have claude && ! claude_logged_in; then
+  if have "$cli" && ! cli_logged_in; then
     echo
-    echo "The Claude CLI is not logged in yet."
+    echo "The $name is not logged in yet."
     if [ "${INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL:-0}" = "1" ]; then
-      echo "Run 'claude auth login' (it opens your browser) before your first scrape of a new site."
-    elif confirm "Log in to Claude now? (opens your browser)"; then
-      claude auth login || echo "Login did not finish. Run 'claude auth login' later." >&2
+      echo "Run '$login' (it opens your browser) before your first scrape of a new site."
+    elif confirm "Log in now? (opens your browser)"; then
+      $login || echo "Login did not finish. Run '$login' later." >&2
     else
-      echo "Skipped. Run 'claude auth login' (or just 'claude') before your first scrape of a new site."
+      echo "Skipped. Run '$login' before your first scrape of a new site."
     fi
   fi
 }
@@ -142,7 +162,9 @@ if [ "${INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER:-0}" != "1" ]; then
   intelligent-web-scraper setup || echo "Chromium download failed. Retry later with: intelligent-web-scraper setup" >&2
 fi
 
-offer_extras
+echo
+choose_provider
+offer_extras "$(intelligent-web-scraper provider --show 2>/dev/null || true)"
 
 echo
 intelligent-web-scraper doctor || true

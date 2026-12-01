@@ -193,12 +193,75 @@ def test_generate_schema_surfaces_cli_problems(fake_claude, mode):
         llm.generate_schema("http://s.test/jobs", listing_html("jobs", 1))
 
 
-def test_run_claude_rejects_multiline_task(fake_claude):
-    with pytest.raises(ValueError):
-        llm.run_claude("line one\nline two", "stdin")
+def test_claude_gets_our_system_prompt_and_reports_usage(fake_claude):
+    reply, usage, model = llm.complete("REQUESTED: [\"pay\"]", model="fast")
+    assert json.loads(reply) == {"pay": ["salary"]} and model == "haiku"
+    assert usage == {"input_tokens": 10, "output_tokens": 5}
+    argv = fake_claude.last_argv
+    assert argv[argv.index("--system-prompt") + 1] == llm.SYSTEM     # not Claude Code's personal one
+
+
+def test_models_follow_the_chosen_ai():
+    from intelligent_web_scraper.config import resolve_model  # noqa: PLC0415
+
+    assert resolve_model("fast", "chatgpt") == "gpt-6-luna" and resolve_model("strong", "gemini") == "gemini-pro-latest"
+    assert resolve_model("haiku", "gemini") == "gemini-flash-latest"      # an old setting keeps its tier
+    assert resolve_model("my-own-model", "claude") == "my-own-model"
+
+
+def test_no_ai_chosen_is_a_clear_error(monkeypatch):
+    monkeypatch.delenv("INTELLIGENT_WEB_SCRAPER_PROVIDER", raising=False)
+    with pytest.raises(llm.LLMError, match="intelligent-web-scraper provider"):
+        llm.complete("x")
+
+
+def test_codex_runs_without_shell_user_config_or_its_own_prompt(monkeypatch):
+    import subprocess  # noqa: PLC0415
+
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_PROVIDER", "chatgpt")
+    monkeypatch.setattr(llm.shutil, "which", lambda name: "/bin/codex")
+    seen = {}
+
+    def fake_run(args, **kwargs):
+        seen.update(args=args, cwd=kwargs["cwd"], stdin=kwargs["input"])
+        seen["instructions"] = (kwargs["cwd"] / "instructions.md").read_text(encoding="utf-8")
+        (kwargs["cwd"] / "reply.txt").write_text('{"a": 1}', encoding="utf-8")
+        events = [{"type": "turn.started"}, {"type": "turn.completed", "usage": {"input_tokens": 7, "output_tokens": 3}}]
+        return subprocess.CompletedProcess(args, 0, "\n".join(map(json.dumps, events)), "")
+
+    monkeypatch.setattr(llm.subprocess, "run", fake_run)
+    assert llm.complete("the page", model="fast") == ('{"a": 1}', {"input_tokens": 7, "output_tokens": 3}, "gpt-6-luna")
+    args = seen["args"]
+    assert args[:2] == ["/bin/codex", "exec"] and args[-1] == "-" and seen["stdin"] == "the page"
+    assert args[args.index("--sandbox") + 1] == "read-only" and "features.shell_tool=false" in args
+    assert {"--ignore-user-config", "--ignore-rules", "--ephemeral"} <= set(args)
+    assert seen["instructions"] == llm.SYSTEM and not list(seen["cwd"].glob("*"))   # temp folder is gone
+
+
+def test_gemini_api_call(monkeypatch):
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    seen = {}
+
+    class Reply:
+        status_code, text = 200, ""
+
+        @staticmethod
+        def json():
+            return {"candidates": [{"content": {"parts": [{"text": "plan", "thought": True}, {"text": "[]"}]}}],
+                    "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 2, "thoughtsTokenCount": 4}}
+
+    monkeypatch.setattr(llm.httpx, "post", lambda url, **kw: (seen.update(url=url, **kw), Reply)[1])
+    assert llm.complete("the page") == ("[]", {"input_tokens": 9, "output_tokens": 6}, "gemini-pro-latest")
+    assert seen["url"].endswith("/gemini-pro-latest:generateContent") and seen["headers"] == {"x-goog-api-key": "test-key"}
+    assert seen["json"]["systemInstruction"]["parts"][0]["text"] == llm.SYSTEM
+    monkeypatch.delenv("GEMINI_API_KEY")
+    with pytest.raises(llm.LLMError, match="No Gemini API key"):
+        llm.complete("the page")
 
 
 def test_missing_cli_gives_actionable_error(monkeypatch):
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_PROVIDER", "claude")
     monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN", "definitely-not-installed-claude")
     with pytest.raises(llm.LLMError, match="not found"):
         llm.generate_schema("http://s.test/jobs", listing_html("jobs", 1))

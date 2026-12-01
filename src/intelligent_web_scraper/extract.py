@@ -2,7 +2,7 @@
 
 1. Structured data in the page (JSON-LD, embedded JSON): free.
 2. The CSS schema cached for this site: free.
-3. Ask Claude once for a schema, check it against the page (retry once with feedback), cache it.
+3. Ask the AI once for a schema, check it against the page (retry once with feedback), cache it.
 """
 from __future__ import annotations
 
@@ -56,14 +56,14 @@ class Extractor:
             if q["ok"]:
                 self.log(f"Using cached schema for {key}.")
                 return Extraction(rows=rows, method="schema", schema=cached)
-            self.log(f"Cached schema for {key} no longer fits ({q}); asking Claude for a new one.")
+            self.log(f"Cached schema for {key} no longer fits ({q}); asking the AI for a new one.")
             self.db.mark_schema_failed(key)
 
         if not can_generate:
             return None
         feedback: str | None = None
         for attempt in (1, 2):
-            self.log(f"Asking Claude for a schema (attempt {attempt})…")
+            self.log(f"Asking the AI for a schema (attempt {attempt})…")
             try:
                 schema = self._generate(page.url, page.html, feedback)
             except SchemaError as exc:

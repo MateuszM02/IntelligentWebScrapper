@@ -103,12 +103,12 @@
                <button id="skip-add" type="button" class="secondary">Add</button></div></div>
         <div>
           <label class="check"><input id="exactfields" type="checkbox" aria-describedby="exactfields-hint"> Only exact matches</label>
-          <div class="hint" id="exactfields-hint">Field names are matched by meaning: "pay" also finds "salary". Uses an LLM call (Claude CLI) when a name is not an exact column name.</div>
+          <div class="hint" id="exactfields-hint">Field names are matched by meaning: "pay" also finds "salary". Uses an LLM call (the AI you chose) when a name is not an exact column name.</div>
         </div>
         <div>
           <label class="check"><input id="robots" type="checkbox" checked> Respect robots.txt</label>
           <label class="check"><input id="browser" type="checkbox"> Always use the browser (JS-heavy sites)</label>
-          <label class="check"><input id="regen" type="checkbox"> Ask Claude for a fresh schema</label>
+          <label class="check"><input id="regen" type="checkbox"> Ask the AI for a fresh schema</label>
         </div>
       </div>
     </details>
@@ -161,7 +161,7 @@ async function loadHealth() {
     const h = await api('/api/health');
     const add = (label, s) => box.append(el('span', { className: 'pill ' + (s.ok ? 'ok' : 'warn'),
       title: s.detail }, (s.ok ? '✓ ' : '! ') + label));
-    add('Claude CLI', h.claude_cli);
+    add('AI', h.llm);
     add('Browser tier', h.browser);
     box.append(el('span', { className: 'pill' }, 'v' + h.version));
   } catch (e) { box.append(el('span', { className: 'pill err' }, 'Server unreachable')); }
@@ -308,7 +308,7 @@ function addFields(which) {
 
 // Only the description of the option that is selected.
 const FIELD_MATCH_HINTS = {
-  llm: 'Field names are matched by meaning: "pay" also finds "salary". Uses an LLM call (Claude CLI) when a name is not an exact column name.',
+  llm: 'Field names are matched by meaning: "pay" also finds "salary". Uses an LLM call (the AI you chose) when a name is not an exact column name.',
   exact: 'Only columns named exactly as typed are kept or left out. No LLM call.',
 };
 function renderFieldMatchHint() {

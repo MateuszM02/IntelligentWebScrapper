@@ -341,7 +341,7 @@ class WebCrawl:
             self.log(f"The page's own data requests returned {len(captured)} records ({len(rows)} with this page's).")
         report = info.report or {}
         grew = info.items > len(on_page) or report.get("textGrowth", 0) > 1500 or bool(report.get("json"))
-        if len(rows) <= len(on_page) and grew:     # no point asking Claude about a page that did not grow
+        if len(rows) <= len(on_page) and grew:     # no point asking the AI about a page that did not grow
             better = self.extractor.extract(self.key, grown, regenerate=self.opts.regenerate_schema, use_structured=False)
             if better and len(better.rows) > len(rows):
                 return better.rows, better.method, better.schema if better.method == "schema-new" else None

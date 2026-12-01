@@ -29,7 +29,7 @@ def test_full_flow_through_api(db, site, fake_claude):
     with client(db) as c:
         assert "IntelligentWebScraper" in c.get("/").text
         health = c.get("/api/health").json()
-        assert health["claude_cli"]["ok"] is True
+        assert health["llm"]["ok"] is True
         r = c.post("/api/jobs", json={"url": f"{site}/jobs", "max_records": 100, "max_pages": 2})
         job = wait_done(c, r.json()["id"])
         assert job["status"] == "done" and len(job["items"]) == 8
@@ -99,3 +99,41 @@ def test_cli_doctor_runs(fake_claude, capsys):
     main(["doctor"])
     out = capsys.readouterr().out
     assert "Claude CLI" in out and "Browser tier" in out
+
+
+def test_cli_provider_is_stored_and_kept_by_installers(monkeypatch, capsys):
+    monkeypatch.delenv("INTELLIGENT_WEB_SCRAPER_PROVIDER", raising=False)
+    assert main(["provider", "--show"]) == 0 and capsys.readouterr().out.strip() == ""
+    assert main(["provider", "mistral"]) == 2
+    assert main(["provider", "chatgpt"]) == 0
+    assert get_settings().provider == "chatgpt"
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_PROVIDER", "gemini")
+    assert main(["provider", "--setup"]) == 0                    # the installer's environment variable wins
+    monkeypatch.delenv("INTELLIGENT_WEB_SCRAPER_PROVIDER")
+    capsys.readouterr()
+    assert main(["provider", "--setup"]) == 0                    # a later reinstall keeps it
+    assert "Gemini" in capsys.readouterr().out and get_settings().provider == "gemini"
+    import intelligent_web_scraper.cli as cli  # noqa: PLC0415
+
+    answers = iter(["openai", "2"])                               # a person picks from the list
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    assert main(["provider"]) == 0 and get_settings().provider == "chatgpt"
+
+
+def test_cli_ask_answers_other_programs_in_json(fake_claude, monkeypatch, capsys):
+    import io  # noqa: PLC0415
+    import json  # noqa: PLC0415
+
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO('REQUESTED: ["pay", "żółw"]'.encode())))
+    assert main(["ask", "--model", "fast", "--system", "Be brief."]) == 0
+    out = capsys.readouterr().out
+    assert out.isascii() and json.loads(out) == {
+        "model": "haiku", "text": '{"pay": ["salary"], "\\u017c\\u00f3\\u0142w": []}',
+        "usage": {"input_tokens": 10, "output_tokens": 5}}
+    assert "żółw" in fake_claude.last_stdin
+    argv = fake_claude.last_argv
+    assert argv[argv.index("--system-prompt") + 1] == "Be brief."
+    fake_claude.set_mode("fail")
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"x")))
+    assert main(["ask"]) == 1 and "Claude CLI failed" in capsys.readouterr().err

@@ -2,7 +2,7 @@
 
 Web addresses are crawled by crawl.WebCrawl (page 1, then further pages / "show more" / scrolling).
 Local sources (saved HTML / MHTML, PDF, text, JSON, folders) are read here and need no fetching.
-Rows always come out of extract.Extractor (structured data -> cached schema -> Claude) into a Collector.
+Rows always come out of extract.Extractor (structured data -> cached schema -> the AI) into a Collector.
 """
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ class Pipeline:
         self._sleep = sleep
 
     def _match_fields(self, names: list[str], columns: list[str], log: Callable[[str], None]) -> dict[str, list[str]]:
-        """Smart field matching; without Claude the names are used exactly as typed."""
+        """Smart field matching; without the AI the names are used exactly as typed."""
         try:
             return llm.match_fields(names, columns, self.settings)
         except llm.LLMError as exc:
@@ -204,7 +204,7 @@ class Pipeline:
         for number, chunk in enumerate(chunks, 1):
             if collector.full:
                 break
-            log(f"Asking Claude to read part {number}/{len(chunks)} of {label}…")
+            log(f"Asking the AI to read part {number}/{len(chunks)} of {label}…")
             records = llm.extract_records(chunk, label, number, len(chunks), self.settings)
             collector.add(records, extra)
         if collector.total == before:

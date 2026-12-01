@@ -1,4 +1,4 @@
-"""Shrink a page's HTML so Claude can read its structure cheaply.
+"""Shrink a page's HTML so the AI can read its structure cheaply.
 
 Scripts, styles and most attributes are dropped, long text is clipped, and runs of
 repeated siblings (the job cards / product tiles) are cut to a few examples.

@@ -3,7 +3,7 @@
 Paste a URL (a page of job offers, a shop category, ...) and get a table you can sort,
 filter and export to CSV / Excel / JSON. It runs **locally** on your computer; nothing is sent
 anywhere except the websites you scrape and, once per new site, a trimmed copy of one page
-to the Claude CLI.
+to the AI you chose (Claude, ChatGPT or Gemini).
 
 Desktop first (Windows, macOS, Linux). Android comes later.
 
@@ -21,10 +21,20 @@ intelligent-web-scraper                       # in a new terminal: opens the app
 
 ## Install
 
-Everything (uv, Python 3.12, Chromium) is installed for you. At the end the installer also
-offers to install **Git** and the **Claude CLI** if they are missing, and to log in to Claude.
+Everything (uv, Python 3.12, Chromium) is installed for you. Then the installer asks which AI to use:
+
+| AI | Through | What you need |
+|---|---|---|
+| Claude | Claude CLI (`claude -p`) | a Claude subscription |
+| ChatGPT | Codex CLI (`codex exec`) | a ChatGPT subscription |
+| Gemini | Gemini API | a free API key from [AI Studio](https://aistudio.google.com/apikey); the installer asks for it |
+
+The choice is saved in the data folder (`settings.json`; a Gemini key goes to `.env` there, readable only
+by you). Change it any time with `intelligent-web-scraper provider`. Finally the installer offers to install
+**Git** and the chosen AI's CLI if they are missing, and to log in.
 Answer Enter for yes, `n` for no. Set `INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL=1` to install both without asking
-(login is never automatic: it opens your browser).
+(login is never automatic: it opens your browser), and `INTELLIGENT_WEB_SCRAPER_PROVIDER=claude|chatgpt|gemini`
+to choose the AI without being asked.
 
 No Git yet? On the GitHub page of the repository choose *Code → Download ZIP*, unzip it and run
 `install.ps1` (Windows) or `sh install.sh` (macOS / Linux) from the `IntelligentWebScrapper-main` folder.
@@ -45,8 +55,9 @@ sh IntelligentWebScrapper/install.sh
 
 (The repo is private, so `git clone` asks you to sign in to GitHub the first time.)
 
-The [Claude CLI](https://docs.claude.com/en/docs/claude-code) writes the extraction recipe for each
-new site using your subscription (no API tokens). Without it, pages that already contain
+The AI writes the extraction recipe for each new site with its strong model:
+Claude `sonnet`, ChatGPT `gpt-6.2-sol`, Gemini `gemini-pro-latest` (JobFinder also uses the fast ones:
+`haiku`, `gpt-6-luna`, `gemini-flash-latest`). Without an AI, pages that already contain
 structured data (JSON-LD), JSON files, PDF tables and sites you have scraped before still work.
 
 ## Update
@@ -80,9 +91,9 @@ It always removes the `intelligent-web-scraper` command, the Chromium it downloa
 Playwright program still uses it), the desktop shortcut, and every saved `INTELLIGENT_WEB_SCRAPER_*`
 environment variable (Windows: your user's, and the computer's when run as administrator;
 macOS / Linux: lines in `~/.profile`, `~/.bashrc`, `~/.zshrc`, fish's `config.fish`, ...).
-It asks first (Enter = yes) before deleting your scrape history and saved recipes, and before
-removing the tools other programs may use too: the Claude CLI, Git and uv (with its Python and cache).
-Your Claude settings and login (`~/.claude`) stay. `~/.local/bin` leaves PATH once it is empty.
+It asks first (Enter = yes) before deleting your scrape history, saved recipes and AI choice (with a Gemini key), and before
+removing the tools other programs may use too: the Claude CLI, the Codex CLI, Git and uv (with its Python and cache).
+Your Claude and Codex settings and logins (`~/.claude`, `~/.codex`) stay. `~/.local/bin` leaves PATH once it is empty.
 Set `INTELLIGENT_WEB_SCRAPER_AUTO_UNINSTALL=1` to answer yes to everything. Afterwards you can delete the folder.
 
 ## Use
@@ -90,9 +101,11 @@ Set `INTELLIGENT_WEB_SCRAPER_AUTO_UNINSTALL=1` to answer yes to everything. Afte
 ```
 intelligent-web-scraper                      # opens the UI at http://127.0.0.1:8765
 intelligent-web-scraper scrape URL -n 200    # one-off from the terminal -> CSV (-n = how many records)
-intelligent-web-scraper doctor               # checks Claude CLI + browser
+intelligent-web-scraper doctor               # checks the AI + browser
+intelligent-web-scraper provider             # choose the AI: claude, chatgpt or gemini
 intelligent-web-scraper setup                # (re)download Chromium
 intelligent-web-scraper links URL            # every link of a page, as JSON (for other programs)
+intelligent-web-scraper ask --model fast     # one AI call: request on stdin, JSON reply (for other programs)
 ```
 
 `links` prints `{"url": ..., "tier": "http" | "browser", "links": [{"url": ..., "text": ...}]}`: each address
@@ -105,7 +118,7 @@ listing pages.
 In the UI: paste a web address, **or the path of a file or folder**, or press **Choose file…**
 (drag and drop works too), enter **how many records** you want, then **Scrape**. Under *Options*
 you can add a page limit, keep only certain fields, leave some out, force the browser, or ask
-Claude for a fresh recipe.
+the AI for a fresh recipe.
 
 ### Choosing fields: by meaning or exact names
 
@@ -115,8 +128,8 @@ field. In the terminal they are `--fields title,salary` / `--exclude description
 
 - **By meaning** (default; *Only exact matches* off, `--field-match llm`):
   `pay` also finds `salary`, `firma` finds `company`, `salary` can find `salary_min` and `salary_max`.
-  **Uses an LLM call** (the Claude CLI, once per scrape, again only if new columns show up), and only when
-  a name you typed is not an exact column name. If Claude is unavailable, the names are used exactly as typed.
+  **Uses an LLM call** (the AI you chose, once per scrape, again only if new columns show up), and only when
+  a name you typed is not an exact column name. If the AI is unavailable, the names are used exactly as typed.
 - **Exact names** (*Only exact matches* on, `--field-match exact`): a column is kept / left out only when its
   name is exactly what you typed. **No LLM call.**
 
@@ -177,9 +190,9 @@ A page with nothing new ends the crawl.
 |---|---|
 | `.html` / `.htm` | Read like a web page (encoding detected; the original address in `saved from url` is used to reuse the site's recipe). Save the page *after* it fully loaded. |
 | `.mhtml` / `.mht` | Same, from the single-file "Web Archive" format. |
-| `.pdf` | Tables are extracted directly (free). Otherwise the text goes to Claude, which returns the records. Scanned PDFs (images only) are not supported yet: no OCR. |
+| `.pdf` | Tables are extracted directly (free). Otherwise the text goes to the AI, which returns the records. Scanned PDFs (images only) are not supported yet: no OCR. |
 | `.json` | The list of records inside is used directly. |
-| `.txt` / `.md` | Claude finds the repeated records in the text. |
+| `.txt` / `.md` | The AI finds the repeated records in the text. |
 | a folder | Every supported file in it (not sub-folders, up to 200), with a `source_file` column. |
 
 ### When a site still loads only the first batch
@@ -193,7 +206,7 @@ Nothing more could be loaded: still 50 items. The page's 'show more' control or 
 ```
 
 The second line names the control that was pressed (tag, address and its HTML), which is what is needed
-to teach the scraper another kind of control. Claude is not asked for a schema when the page did not grow.
+to teach the scraper another kind of control. The AI is not asked for a schema when the page did not grow.
 
 ## How it works
 
@@ -203,8 +216,8 @@ Cheapest method first:
    (schema.org `JobPosting` / `Product` JSON-LD, or Next.js `__NEXT_DATA__`). If found, that is used directly.
 2. **Cached recipe (free).** If you've scraped this kind of page on this site before, the saved
    CSS-selector schema is reused. No LLM.
-3. **Ask Claude once.** The page is trimmed (scripts removed, repeated items cut to a few
-   examples) and sent to `claude -p` with all tools disabled. Claude returns a CSS schema; it is
+3. **Ask the AI once.** The page is trimmed (scripts removed, repeated items cut to a few
+   examples) and sent to the AI with no tools it could use. It returns a CSS schema; it is
    validated against the page (must find items and fill most fields), retried once with feedback
    if weak, then cached per site and page type.
 
@@ -222,7 +235,7 @@ When no record in a list has such a link (a price list in a PDF, say), there is 
 Items are de-duplicated by that URL.
 
 If a site changes its layout, the cached recipe stops matching; the app notices and
-asks Claude for a new one automatically.
+asks the AI for a new one automatically.
 
 ## Where data lives
 
@@ -233,14 +246,17 @@ SQLite database in your OS app-data folder (`intelligent-web-scraper`), or set `
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `INTELLIGENT_WEB_SCRAPER_MODEL` | `sonnet` | Claude model alias passed to the CLI (`sonnet` = newest Sonnet) |
-| `INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN` | `claude` | Path or name of the Claude CLI |
+| `INTELLIGENT_WEB_SCRAPER_PROVIDER` | the saved choice | `claude`, `chatgpt` or `gemini` |
+| `INTELLIGENT_WEB_SCRAPER_MODEL` | `strong` | `fast`, `strong` or a model name of the chosen AI |
+| `INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN` / `_CODEX_BIN` | `claude` / `codex` | Path or name of the CLI |
+| `INTELLIGENT_WEB_SCRAPER_LLM_TIMEOUT` | `300` | Seconds for one AI call |
+| `GEMINI_API_KEY` | the saved key | Gemini API key (wins over the saved one) |
 | `INTELLIGENT_WEB_SCRAPER_DELAY` | `1.5` | Seconds between page requests |
 | `INTELLIGENT_WEB_SCRAPER_HOME` | OS app-data | Where the database lives |
 | `INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS` | `1200` | Wait after each click / scroll for new items to appear |
 | `INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER` | unset | `1` = installer skips the Chromium download |
-| `INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL` | unset | `1` = installer installs Git / Claude CLI without asking |
-| `INTELLIGENT_WEB_SCRAPER_NO_EXTRAS` | unset | `1` = installer never offers Git / Claude CLI |
+| `INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL` | unset | `1` = installer installs Git / the AI's CLI without asking |
+| `INTELLIGENT_WEB_SCRAPER_NO_EXTRAS` | unset | `1` = installer never offers Git / the AI's CLI |
 | `INTELLIGENT_WEB_SCRAPER_AUTO_UNINSTALL` | unset | `1` = uninstaller removes everything without asking |
 | `INTELLIGENT_WEB_SCRAPER_NO_UPDATE_CHECK` | unset | `1` = don't ask GitHub for a newer version at start |
 
@@ -248,7 +264,10 @@ SQLite database in your OS app-data folder (`intelligent-web-scraper`), or set `
 
 - The UI listens on `127.0.0.1` only and rejects requests with a foreign `Host`/`Origin`, so
   websites you visit can't talk to it.
-- Page content is treated as untrusted: the Claude CLI runs with every tool disabled.
+- Page content is treated as untrusted, and the AI gets our own system prompt, not its CLI's (which
+  carries your folders and CLAUDE.md / AGENTS.md files). Claude runs with every tool disabled; Codex in a
+  read-only sandbox, in an empty folder, without its shell tool, your config.toml or MCP servers; Gemini
+  is a plain API call with no tools.
 - CSV / Excel exports neutralise cells starting with `=`, `+`, `@`, `-` so scraped text can't run as a formula.
 - `robots.txt` is respected by default (a checkbox turns it off): checked for every page, and its
   `Crawl-delay` is kept if it asks for more than the delay above.

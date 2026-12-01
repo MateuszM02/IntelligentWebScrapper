@@ -43,7 +43,7 @@ RC_KEPT = ["alias ll='ls -l'", 'export PATH="$HOME/bin:$PATH"', "export OTHER_TO
 
 @pytest.fixture
 def unix_home(tmp_path):
-    """A home folder as install.sh leaves it, plus the Claude CLI, Git from apt-get and one more uv tool."""
+    """A home folder as install.sh leaves it, plus the Claude and Codex CLIs, Git from apt-get and one more uv tool."""
     home, fake, log = tmp_path / "home", tmp_path / "fakebin", tmp_path / "calls.log"
     bin_dir, share = home / ".local" / "bin", home / ".local" / "share"
     _exe(bin_dir / "uv", f'echo "uv $*" >> "{log}"\n'
@@ -52,8 +52,10 @@ def unix_home(tmp_path):
          f'  "python dir") echo "{share}/uv/python";;\n'
          '  "tool list") printf "intelligent-web-scraper v0.4.0\\n- intelligent-web-scraper\\nruff v0.6.0\\n- ruff\\n";;\n'
          'esac\n')
-    for name in ("uvx", "intelligent-web-scraper", "claude"):
+    for name in ("uvx", "intelligent-web-scraper", "claude", "codex"):
         _exe(bin_dir / name, "exit 0\n")
+    _touch(home / ".codex" / "packages" / "standalone" / "current" / "bin" / "codex")
+    _touch(home / ".codex" / "auth.json", "{}")
     _touch(bin_dir / "env", "# uv's PATH helper\n")
     _exe(share / "uv" / "tools" / "intelligent-web-scraper" / "bin" / "python", f'echo "python $*" >> "{log}"\n')
     _touch(share / "uv" / "python" / "cpython-3.12" / "bin" / "python3")
@@ -94,9 +96,11 @@ def test_sh_removes_everything_when_told_to(unix_home):
     assert "uv tool uninstall --all" in calls and "uv cache clean" in calls
     assert "would go too: ruff" in proc.stdout
     for gone in (b["bin"], b["share"] / "uv" / "tools", b["share"] / "uv" / "python", b["share"] / "claude",
-                 b["share"] / "intelligent-web-scraper", b["home"] / ".crawl4ai"):
+                 b["share"] / "intelligent-web-scraper", b["home"] / ".crawl4ai",
+                 b["home"] / ".codex" / "packages" / "standalone"):
         assert not gone.exists(), gone
     assert (b["home"] / ".claude" / "settings.json").exists()        # Claude settings and login stay
+    assert (b["home"] / ".codex" / "auth.json").exists()             # so do Codex's
     assert (b["home"] / ".bashrc").read_text().splitlines() == RC_KEPT
     assert (b["home"] / ".config" / "fish" / "config.fish").read_text().splitlines() == ["set -gx EDITOR vim"]
 
@@ -111,13 +115,14 @@ def test_sh_without_a_person_removes_only_the_app_and_its_variables(unix_home):
     assert "python -m playwright uninstall" not in calls and "none was downloaded" in proc.stdout
     assert not any(c.startswith("apt-get") or c in ("uv tool uninstall --all", "uv cache clean") for c in calls)
     assert not (b["bin"] / "intelligent-web-scraper").exists()
-    for kept in (b["bin"] / "claude", b["bin"] / "uv", b["share"] / "claude",
+    for kept in (b["bin"] / "claude", b["bin"] / "codex", b["bin"] / "uv", b["share"] / "claude",
                  b["share"] / "intelligent-web-scraper", b["home"] / ".crawl4ai"):
         assert kept.exists(), kept
     bashrc = (b["home"] / ".bashrc").read_text()
     assert "INTELLIGENT_WEB_SCRAPER" not in bashrc
     assert '. "$HOME/.local/bin/env"' in bashrc                      # uv stays, so ~/.local/bin stays on PATH
-    assert "Kept the Claude CLI" in proc.stdout and "Kept Git" in proc.stdout and "Kept uv" in proc.stdout
+    assert "Kept the Claude CLI" in proc.stdout and "Kept the Codex CLI" in proc.stdout
+    assert "Kept Git" in proc.stdout and "Kept uv" in proc.stdout
 
 
 @unix
@@ -148,7 +153,7 @@ windows = pytest.mark.skipif(os.name != "nt" or PS is None, reason="uninstall.ps
 
 @pytest.fixture
 def win_home(tmp_path):
-    """A profile as install.ps1 leaves it, plus the Claude CLI and one more uv tool."""
+    """A profile as install.ps1 leaves it, plus the Claude and Codex CLIs and one more uv tool."""
     home, local, fake, log = tmp_path / "home", tmp_path / "local", tmp_path / "fakebin", tmp_path / "calls.log"
     bin_dir = home / ".local" / "bin"
     tools, pythons, desktop = tmp_path / "uv" / "tools", tmp_path / "uv" / "python", tmp_path / "Desktop"
@@ -159,6 +164,10 @@ def win_home(tmp_path):
     _touch(local / "ms-playwright" / ".links" / "abc123")               # Chromium was downloaded
     _touch(home / ".crawl4ai" / "crawl4ai.db")
     _touch(home / ".claude" / "settings.json", "{}")
+    codex_bin = local / "Programs" / "OpenAI" / "Codex" / "bin"
+    _touch(codex_bin / "codex.exe")
+    _touch(home / ".codex" / "packages" / "standalone" / "current" / "codex.exe")
+    _touch(home / ".codex" / "auth.json", "{}")
     _touch(tools / "intelligent-web-scraper" / "Scripts" / "python.exe")
     _touch(pythons / "cpython-3.12" / "python.exe")
     _touch(desktop / "IntelligentWebScraper.lnk")
@@ -173,7 +182,7 @@ def win_home(tmp_path):
         "  echo ruff v0.6.0\r\n  echo - ruff\r\n)\r\n"
     )
     user_path = tmp_path / "user-path.txt"
-    user_path.write_text(f"C:\\Other;%USERPROFILE%\\.local\\bin;{bin_dir}", encoding="utf-8")
+    user_path.write_text(f"C:\\Other;%USERPROFILE%\\.local\\bin;{bin_dir};{codex_bin}", encoding="utf-8")
     return {"home": home, "local": local, "bin": bin_dir, "fake": fake, "log": log, "tools": tools,
             "pythons": pythons, "desktop": desktop, "user_path": user_path, "tmp": tmp_path}
 
@@ -216,9 +225,11 @@ def test_ps1_removes_everything_when_told_to(win_home):
     assert "uv tool uninstall --all" in calls and "uv cache clean" in calls
     assert "would go too: ruff" in out
     for gone in (b["bin"], b["home"] / ".local" / "share" / "claude", b["local"] / "intelligent-web-scraper",
-                 b["home"] / ".crawl4ai", b["tools"], b["pythons"], b["desktop"] / "IntelligentWebScraper.lnk"):
+                 b["home"] / ".crawl4ai", b["tools"], b["pythons"], b["desktop"] / "IntelligentWebScraper.lnk",
+                 b["local"] / "Programs" / "OpenAI" / "Codex", b["home"] / ".codex" / "packages" / "standalone"):
         assert not gone.exists(), gone
     assert (b["home"] / ".claude" / "settings.json").exists()        # Claude settings and login stay
+    assert (b["home"] / ".codex" / "auth.json").exists()             # so do Codex's
     assert saved["User"] == {"OTHER_VAR": "x"}
     assert saved["Machine"] == {"INTELLIGENT_WEB_SCRAPER_UA": "y"} and "administrator" in out
     assert b["user_path"].read_text(encoding="utf-8").strip() == "C:\\Other"
@@ -237,8 +248,9 @@ def test_ps1_without_a_person_removes_only_the_app_and_its_variables(win_home):
     assert not (b["bin"] / "intelligent-web-scraper.exe").exists()
     assert not (b["desktop"] / "IntelligentWebScraper.lnk").exists()
     for kept in (b["bin"] / "claude.exe", b["bin"] / "uv.exe", b["local"] / "intelligent-web-scraper",
+                 b["local"] / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe",
                  b["home"] / ".crawl4ai", b["tools"]):
         assert kept.exists(), kept
     assert saved["User"] == {"OTHER_VAR": "x"}
     assert "%USERPROFILE%\\.local\\bin" in b["user_path"].read_text(encoding="utf-8")
-    assert "Kept the Claude CLI" in out and "Kept uv" in out
+    assert "Kept the Claude CLI" in out and "Kept the Codex CLI" in out and "Kept uv" in out

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from . import __version__, llm
-from .config import get_settings, uploads_dir
+from .config import uploads_dir
 from .db import Database
 from .errors import UserError
 from .export import EXPORTERS
@@ -58,13 +58,13 @@ def _cleanup_uploads() -> None:
             pass
 
 
-_login_cache: dict[str, Any] = {"at": 0.0, "value": None}
+_llm_cache: dict[str, Any] = {"at": 0.0, "value": None}
 
 
-def _login_state_cached() -> bool | None:
-    if time.time() - _login_cache["at"] > 60:
-        _login_cache.update(at=time.time(), value=llm.login_state())
-    return _login_cache["value"]
+def _llm_status_cached() -> tuple[bool, str]:
+    if time.time() - _llm_cache["at"] > 60:
+        _llm_cache.update(at=time.time(), value=llm.status())
+    return _llm_cache["value"]
 
 
 def _browser_status() -> dict[str, Any]:
@@ -117,18 +117,10 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        settings = get_settings()
-        claude = shutil.which(settings.claude_bin)
-        logged_in = _login_state_cached() if claude else None
-        if not claude:
-            detail = "Claude CLI not found on PATH (needed once per new site)"
-        elif logged_in is False:
-            detail = "Claude CLI is installed but not logged in. Run: claude auth login"
-        else:
-            detail = claude
+        ok, detail = _llm_status_cached()
         return {
             "version": __version__,
-            "claude_cli": {"ok": bool(claude) and logged_in is not False, "detail": detail},
+            "llm": {"ok": ok, "detail": detail},
             "browser": _browser_status(),
         }
 

@@ -34,7 +34,7 @@ def test_smart_match_finds_columns_by_meaning(db, site, fake_claude):
     job, items = run(db, f"{site}/jobs", max_pages=1, fields=["job", "pay", "link"])
     assert list(items[0]) == ["title", "salary", "url"]   # "no_such_column" from Claude is ignored
     assert fake_claude.calls == 2                       # schema + one field-matching call
-    assert "Matched field names with Claude" in logs(job)
+    assert "Matched field names with the AI" in logs(job)
     assert "REQUESTED: [\"job\", \"pay\", \"link\"]" in fake_claude.last_stdin
 
 

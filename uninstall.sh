@@ -6,8 +6,9 @@
 # Always removes: the intelligent-web-scraper command, the Chromium it downloaded (kept only while
 # another Playwright program still uses it), and every INTELLIGENT_WEB_SCRAPER_* variable set in
 # your shell startup files (~/.profile, ~/.bashrc, ~/.zshrc, fish's config.fish, ...).
-# Asks first (Enter = yes) before deleting your scrape history, and before removing what other
-# programs may use too: the Claude CLI, Git and uv (with the Python and download cache it keeps).
+# Asks first (Enter = yes) before deleting your scrape history (with the AI you chose and a Gemini key),
+# and before removing what other programs may use too: the Claude CLI, the Codex CLI, Git and uv (with
+# the Python and download cache it keeps).
 # ~/.local/bin is taken off PATH once nothing is left in it.
 #
 # Environment variables:
@@ -98,7 +99,7 @@ remove_data() {
   found=""
   for path in "$data" "$cache"; do [ -e "$path" ] && found="${found:+$found, }$path"; done
   [ -n "$found" ] || return 0
-  if confirm "Delete your scrape history, saved site recipes and page cache ($found)?"; then
+  if confirm "Delete your scrape history, saved site recipes, AI choice (and Gemini key) and page cache ($found)?"; then
     delete "$data" "$cache"
   else
     echo "Kept: $found"
@@ -119,6 +120,20 @@ remove_claude() {
   fi
   delete "$tool_bin/claude" "$HOME/.local/share/claude"
   echo "Your Claude settings and login (~/.claude, ~/.claude.json) were kept; delete them too if you want them gone."
+}
+
+# The Codex CLI as its official installer leaves it: a link in ~/.local/bin, the program in ~/.codex/packages.
+remove_codex() {
+  packages="$HOME/.codex/packages/standalone"
+  if [ ! -e "$tool_bin/codex" ] && [ ! -e "$packages" ]; then
+    if have codex; then echo "The Codex CLI at $(command -v codex) was not installed by install.sh; remove it with the tool that installed it."; fi
+    return 0
+  fi
+  if ! confirm "Remove the Codex CLI too? Other programs, like the Codex app, may use it."; then
+    echo "Kept the Codex CLI."; return 0
+  fi
+  delete "$tool_bin/codex" "$tool_bin/codex-code-mode-host" "$packages"
+  echo "Your Codex settings and login (~/.codex) were kept; delete them too if you want them gone."
 }
 
 remove_git() {
@@ -171,6 +186,7 @@ uninstall_all() {
   remove_data
   remove_saved_environment_variables
   remove_claude
+  remove_codex
   remove_git
   remove_uv
   clean_tool_bin

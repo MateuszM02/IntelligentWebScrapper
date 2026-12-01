@@ -6,16 +6,17 @@
 # No git yet? Download the repository as a ZIP from GitHub, unzip it and run this script.
 #
 # Installs uv (if missing), then IntelligentWebScraper into its own isolated Python environment,
-# then downloads Chromium for JavaScript-heavy sites. At the end it offers to install Git and
-# the Claude CLI if they are missing, and to log in to Claude.
+# then downloads Chromium for JavaScript-heavy sites. Then it asks which AI to use (Claude, ChatGPT
+# or Gemini), and offers to install Git and that AI's CLI if they are missing, and to log in.
 # Safe to re-run to update (git pull first). uninstall.ps1 removes it all again.
 #
 # Environment variables:
+#   INTELLIGENT_WEB_SCRAPER_PROVIDER             claude, chatgpt or gemini: use it without asking
 #   INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER=1       skip the Chromium download
-#   INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL=1       install Git / Claude CLI without asking
-#   INTELLIGENT_WEB_SCRAPER_NO_EXTRAS=1          never offer Git / Claude CLI
+#   INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL=1       install Git / the AI's CLI without asking
+#   INTELLIGENT_WEB_SCRAPER_NO_EXTRAS=1          never offer Git / the AI's CLI
 #   INTELLIGENT_WEB_SCRAPER_GIT_FORCE_DIRECT=1   download the Git installer instead of using winget
-#   INTELLIGENT_WEB_SCRAPER_CLAUDE_INSTALL_CMD   replace the official Claude CLI install command
+#   INTELLIGENT_WEB_SCRAPER_LLM_INSTALL_CMD      replace the official install command of the AI's CLI
 
 $ErrorActionPreference = "Stop"
 $toolBin = Join-Path $env:USERPROFILE ".local\bin"
@@ -81,21 +82,29 @@ function Install-Git {
     } finally { Remove-Item $file -ErrorAction SilentlyContinue }
 }
 
-function Install-Claude {
-    if ($env:INTELLIGENT_WEB_SCRAPER_CLAUDE_INSTALL_CMD) {
-        Invoke-Expression $env:INTELLIGENT_WEB_SCRAPER_CLAUDE_INSTALL_CMD
-        return
-    }
-    powershell -ExecutionPolicy Bypass -NoProfile -Command "irm https://claude.ai/install.ps1 | iex"
-    if ($LASTEXITCODE -ne 0) { throw "The Claude CLI installer exited with code $LASTEXITCODE" }
+# The CLI of the chosen AI (Gemini needs none, only an API key), with its official install command.
+$llmClis = @{
+    claude  = @{ Cli = "claude"; Name = "Claude CLI"; Install = "irm https://claude.ai/install.ps1 | iex"; Login = "claude auth login" }
+    chatgpt = @{ Cli = "codex"; Name = "Codex CLI"; Install = "irm https://chatgpt.com/codex/install.ps1 | iex"; Login = "codex login" }
 }
 
-function Test-ClaudeLoggedIn {
+function Install-Cli($c) {
+    if ($env:INTELLIGENT_WEB_SCRAPER_LLM_INSTALL_CMD) {
+        Invoke-Expression $env:INTELLIGENT_WEB_SCRAPER_LLM_INSTALL_CMD
+        return
+    }
+    powershell -ExecutionPolicy Bypass -NoProfile -Command $c.Install
+    if ($LASTEXITCODE -ne 0) { throw "The $($c.Name) installer exited with code $LASTEXITCODE" }
+}
+
+function Test-CliLoggedIn($c) {
+    if ($c.Cli -eq "codex") { codex login status *> $null; return $LASTEXITCODE -eq 0 }
     try { $out = (claude auth status 2>$null) -join "" } catch { return $false }
     return [bool]($out -match '"loggedIn"\s*:\s*true')
 }
 
-function Invoke-Extras {
+# $provider: the chosen AI (claude, chatgpt or gemini).
+function Invoke-Extras([string]$provider) {
     if ($env:INTELLIGENT_WEB_SCRAPER_NO_EXTRAS -eq "1") { return }
     if (-not (Test-Command git)) {
         Write-Host ""
@@ -108,26 +117,28 @@ function Invoke-Extras {
             Write-Host "Skipped. Without Git you can update by downloading the ZIP from GitHub again."
         }
     }
-    if (-not (Test-Command claude)) {
+    $c = $llmClis[$provider]
+    if (-not $c) { return }
+    if (-not (Test-Command $c.Cli)) {
         Write-Host ""
-        Write-Host "The Claude CLI is not installed. IntelligentWebScraper uses it once per new website (it uses your Claude subscription)."
-        if (Confirm-Step "Install the Claude CLI now?") {
-            try { Install-Claude } catch { Write-Warning "Claude CLI install failed: $_ . Try: irm https://claude.ai/install.ps1 | iex" }
+        Write-Host "The $($c.Name) is not installed. IntelligentWebScraper uses it once per new website (it uses your subscription)."
+        if (Confirm-Step "Install the $($c.Name) now?") {
+            try { Install-Cli $c } catch { Write-Warning "$($c.Name) install failed: $_ . Try: $($c.Install)" }
             Update-SessionPath
-            if (Test-Command claude) { Write-Host "Claude CLI installed: $(claude --version 2>$null)" }
+            if (Test-Command $c.Cli) { Write-Host "$($c.Name) installed: $(& $c.Cli --version 2>$null)" }
         } else {
-            Write-Host "Skipped. Install later with: irm https://claude.ai/install.ps1 | iex"
+            Write-Host "Skipped. Install later with: $($c.Install)"
         }
     }
-    if ((Test-Command claude) -and -not (Test-ClaudeLoggedIn)) {
+    if ((Test-Command $c.Cli) -and -not (Test-CliLoggedIn $c)) {
         Write-Host ""
-        Write-Host "The Claude CLI is not logged in yet."
+        Write-Host "The $($c.Name) is not logged in yet."
         if ($env:INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL -eq "1") {
-            Write-Host "Run 'claude auth login' (it opens your browser) before your first scrape of a new site."
-        } elseif (Confirm-Step "Log in to Claude now? (opens your browser)") {
-            try { claude auth login } catch { Write-Warning "Login did not finish. Run 'claude auth login' later." }
+            Write-Host "Run '$($c.Login)' (it opens your browser) before your first scrape of a new site."
+        } elseif (Confirm-Step "Log in now? (opens your browser)") {
+            try { Invoke-Expression $c.Login } catch { Write-Warning "Login did not finish. Run '$($c.Login)' later." }
         } else {
-            Write-Host "Skipped. Run 'claude auth login' (or just 'claude') before your first scrape of a new site."
+            Write-Host "Skipped. Run '$($c.Login)' before your first scrape of a new site."
         }
     }
 }
@@ -198,7 +209,10 @@ try {
     }
 } catch { Write-Host "(Skipped desktop shortcut: $_)" }
 
-Invoke-Extras
+# Which AI to use: INTELLIGENT_WEB_SCRAPER_PROVIDER, else an earlier choice, else it asks.
+Write-Host ""
+intelligent-web-scraper provider --setup
+Invoke-Extras ((intelligent-web-scraper provider --show) -join "").Trim()
 
 Write-Host ""
 intelligent-web-scraper doctor

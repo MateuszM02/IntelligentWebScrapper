@@ -5,8 +5,9 @@
 # Always removes: the intelligent-web-scraper command, the Chromium it downloaded (kept only while
 # another Playwright program still uses it), the desktop shortcut, and every INTELLIGENT_WEB_SCRAPER_*
 # environment variable saved for your user (and for the whole computer when run as administrator).
-# Asks first (Enter = yes) before deleting your scrape history, and before removing what other
-# programs may use too: the Claude CLI, Git and uv (with the Python and download cache it keeps).
+# Asks first (Enter = yes) before deleting your scrape history (with the AI you chose and a Gemini key),
+# and before removing what other programs may use too: the Claude CLI, the Codex CLI, Git and uv (with
+# the Python and download cache it keeps).
 # %USERPROFILE%\.local\bin is taken off PATH once nothing is left in it.
 #
 # Environment variables:
@@ -106,7 +107,7 @@ function Remove-Data {
     $found = @((Join-Path $env:LOCALAPPDATA "intelligent-web-scraper"), (Join-Path $crawlBase ".crawl4ai")) |
         Where-Object { Test-Path -LiteralPath $_ }
     if (-not $found) { return }
-    if (Confirm-Step "Delete your scrape history, saved site recipes and page cache ($($found -join ', '))?") {
+    if (Confirm-Step "Delete your scrape history, saved site recipes, AI choice (and Gemini key) and page cache ($($found -join ', '))?") {
         Remove-Paths $found
     } else {
         Write-Host "Kept: $($found -join ', ')"
@@ -142,6 +143,29 @@ function Remove-ClaudeCli {
     }
     Remove-Paths @($exe, $versions)
     Write-Host "Your Claude settings and login ($env:USERPROFILE\.claude, $env:USERPROFILE\.claude.json) were kept; delete them too if you want them gone."
+}
+
+# The Codex CLI as its official installer leaves it: the program in %LOCALAPPDATA%\Programs\OpenAI\Codex
+# (its bin folder on your PATH) and in %USERPROFILE%\.codex\packages.
+function Remove-CodexCli {
+    $dir = Join-Path $env:LOCALAPPDATA "Programs\OpenAI\Codex"
+    $packages = Join-Path $env:USERPROFILE ".codex\packages\standalone"
+    if (-not (Test-Path -LiteralPath $dir) -and -not (Test-Path -LiteralPath $packages)) {
+        if (Test-Command codex) {
+            Write-Host "The Codex CLI at $((Get-Command codex).Source) was not installed by install.ps1; remove it with the tool that installed it."
+        }
+        return
+    }
+    if (-not (Confirm-Step "Remove the Codex CLI too? Other programs, like the Codex app, may use it.")) {
+        Write-Host "Kept the Codex CLI."
+        return
+    }
+    Remove-Paths @($dir, $packages)
+    $bin = Join-Path $dir "bin"
+    $entries = @((Get-UserPath) -split ";" | Where-Object { $_ })
+    $keep = @($entries | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd("\") -ne $bin })
+    if ($keep.Count -ne $entries.Count) { Set-UserPath ($keep -join ";") }
+    Write-Host "Your Codex settings and login ($env:USERPROFILE\.codex) were kept; delete them too if you want them gone."
 }
 
 function Remove-Git {
@@ -206,7 +230,7 @@ function Remove-ToolBinFromPath {
 function Invoke-Uninstall {
     Write-Host "Uninstalling IntelligentWebScraper..."
     foreach ($step in "Remove-Browsers", "Remove-App", "Remove-Data", "Remove-SavedEnvironmentVariables",
-                      "Remove-ClaudeCli", "Remove-Git", "Remove-Uv", "Remove-ToolBinFromPath") {
+                      "Remove-ClaudeCli", "Remove-CodexCli", "Remove-Git", "Remove-Uv", "Remove-ToolBinFromPath") {
         try { & $step } catch { Write-Warning "$step failed: $($_.Exception.Message)" }
     }
     Write-Host ""

@@ -22,7 +22,7 @@ class ScrapeOptions:
     max_pages: int | None = None            # optional extra limit (None = no page limit)
     fields: list[str] | None = None         # include only these (None = all fields)
     exclude: list[str] = field(default_factory=list)
-    # How `fields` / `exclude` find columns: "llm" = by meaning, asking Claude when a name is not
+    # How `fields` / `exclude` find columns: "llm" = by meaning, asking the AI when a name is not
     # an exact column name ("pay" -> "salary"); "exact" = exact column names only, no LLM call.
     field_match: str = "llm"
     respect_robots: bool = True
@@ -66,13 +66,13 @@ class Collector:
         self._match = match_fields if opts.field_match == "llm" else None
         self._log = log
         self._columns: set[str] = set()
-        self._mapping: dict[str, list[str]] = {}      # what Claude matched so far (kept if a later call fails)
+        self._mapping: dict[str, list[str]] = {}      # what the AI matched so far (kept if a later call fails)
         self._include, self._exclude = opts.fields, opts.exclude
 
     def _resolve_fields(self, rows: list[dict[str, Any]]) -> None:
         """Smart mode: map the requested names onto the columns, again only when new columns appear.
 
-        Names that already are column names are kept as they are; Claude is asked only about the rest.
+        Names that already are column names are kept as they are; the AI is asked only about the rest.
         """
         wanted = [*(self.opts.fields or []), *self.opts.exclude]
         columns = {k for row in rows for k in row}
@@ -83,7 +83,7 @@ class Collector:
         new = self._match(unknown, sorted(self._columns)) if unknown else {}
         if new:
             found = ", ".join(f"{n} -> {'/'.join(cols) or '(none)'}" for n, cols in new.items())
-            self._log(f"Matched field names with Claude: {found}.")
+            self._log(f"Matched field names with the AI: {found}.")
         for name, cols in new.items():
             self._mapping[name] = list(dict.fromkeys([*self._mapping.get(name, []), *cols]))
 

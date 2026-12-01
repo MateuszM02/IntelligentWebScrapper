@@ -2,18 +2,19 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
-import shutil
 import socket
 import subprocess
 import sys
 import threading
 import webbrowser
+from dataclasses import replace
 from pathlib import Path
 
 from . import __version__
 from .collect import FIELD_MATCH_MODES, MAX_RECORDS
-from .config import data_dir, get_settings
+from .config import PROVIDERS, data_dir, gemini_key, get_settings, store_gemini_key, store_provider, stored_provider
 
 
 def _utf8_console() -> None:
@@ -178,19 +179,12 @@ def cmd_doctor(_: argparse.Namespace) -> int:
     problems = 0
     print(f"IntelligentWebScraper {__version__}  |  Python {sys.version.split()[0]}  |  {sys.platform}")
     print(f"Data folder: {data_dir()}")
-    claude = shutil.which(settings.claude_bin)
-    if claude:
-        from . import llm  # noqa: PLC0415
+    from . import llm  # noqa: PLC0415
 
-        state = llm.login_state(settings)
-        if state is False:
-            problems += 1
-            print(f"[warn] Claude CLI: {claude} (not logged in: run `claude auth login`)")
-        else:
-            print(f"[ok]   Claude CLI: {claude}" + ("" if state else " (login state unknown)"))
-    else:
+    ok, detail = llm.status(settings)
+    print(f"{'[ok]  ' if ok else '[warn]'} AI: {detail}")
+    if not ok:
         problems += 1
-        print("[warn] Claude CLI not found. Install it and run `claude` once to log in.")
         print("       (Pages with JSON-LD data and sites with a cached schema still work without it.)")
     browser = _browser_status()
     print(f"{'[ok]  ' if browser['ok'] else '[warn]'} Browser tier: {browser['detail']}")
@@ -206,6 +200,85 @@ def cmd_doctor(_: argparse.Namespace) -> int:
         where = f"GitHub has {status.github_version}" if status.github_version else "GitHub not checked"
         print(f"[ok]   Version {status.current} is the newest ({where}).")
     return 0 if problems == 0 else 1
+
+
+def _interactive() -> bool:
+    """A person can answer. On Windows NUL counts as a tty too, so there it must be a real console."""
+    if not sys.stdin.isatty():
+        return False
+    if os.name != "nt":
+        return True
+    import ctypes  # noqa: PLC0415
+    import msvcrt  # noqa: PLC0415
+
+    mode = ctypes.c_ulong()
+    handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+    return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))  # type: ignore[attr-defined]
+
+
+def _choose_provider() -> str:
+    print("Which AI should IntelligentWebScraper (and JobFinder) use?")
+    print("  1. Claude   (Claude CLI, your Claude subscription)")
+    print("  2. ChatGPT  (Codex CLI, your ChatGPT subscription)")
+    print("  3. Gemini   (Gemini API, a free key from https://aistudio.google.com/apikey)")
+    while True:
+        try:
+            answer = input("Choose 1, 2 or 3: ").strip().lower()
+        except EOFError:
+            return ""
+        for number, name in enumerate(PROVIDERS, 1):
+            if answer in (str(number), name, PROVIDERS[name]["label"].lower()):
+                return name
+
+
+def cmd_provider(args: argparse.Namespace) -> int:
+    """Show or choose the AI; saved in the data folder, so every later run uses it."""
+    stored = stored_provider()
+    if args.show:
+        print(stored)
+        return 0
+    name = args.name or (os.environ.get("INTELLIGENT_WEB_SCRAPER_PROVIDER") if args.setup else None)
+    if not name and args.setup and stored:     # installers: keep an earlier choice
+        print(f"AI: {PROVIDERS[stored]['label']} (change it with: intelligent-web-scraper provider)")
+        return 0
+    if not name and _interactive():
+        name = _choose_provider()
+    if not name:
+        print(f"AI: {PROVIDERS[stored]['label'] if stored else 'none chosen yet'}. "
+              "Choose one with: intelligent-web-scraper provider claude|chatgpt|gemini")
+        return 0 if args.setup else 1
+    if name not in PROVIDERS:
+        print(f"Unknown AI '{name}': choose one of {', '.join(PROVIDERS)}", file=sys.stderr)
+        return 2
+    store_provider(name)
+    p = PROVIDERS[name]
+    print(f"AI: {p['label']} (models: {p['fast']} for quick tasks, {p['strong']} for the rest).")
+    if name == "gemini" and not gemini_key():
+        if _interactive():
+            import getpass  # noqa: PLC0415
+
+            key = getpass.getpass("Paste your Gemini API key (https://aistudio.google.com/apikey; hidden): ").strip()
+            if key:
+                store_gemini_key(key)
+                print(f"Saved it in {data_dir() / '.env'} (only your user account can read it).")
+        if not gemini_key():
+            print("No Gemini API key yet: run this again, or set the GEMINI_API_KEY environment variable.")
+    return 0
+
+
+def cmd_ask(args: argparse.Namespace) -> int:
+    """One call to the chosen AI for other programs (JobFinder): the request on stdin, JSON on stdout."""
+    from . import llm  # noqa: PLC0415
+
+    settings = replace(get_settings(), llm_timeout_s=args.timeout)
+    try:
+        text, usage, model = llm.complete(sys.stdin.buffer.read().decode("utf-8", "replace"),
+                                          args.model, args.system or llm.SYSTEM, settings)
+    except llm.LLMError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(json.dumps({"model": model, "text": text, "usage": usage}))   # ASCII-only: safe on any console
+    return 0
 
 
 def _positive(value: str) -> int:
@@ -239,7 +312,7 @@ def build_parser() -> argparse.ArgumentParser:
     scrape.add_argument(
         "--field-match", choices=FIELD_MATCH_MODES, default="llm",
         help="How --fields / --exclude find columns. llm (default): by meaning, e.g. 'pay' finds 'salary'; "
-             "uses an LLM call (Claude CLI) when a name is not an exact column name. "
+             "uses an LLM call (the AI you chose) when a name is not an exact column name. "
              "exact: exact column names only, no LLM call",
     )
     scrape.add_argument(
@@ -254,7 +327,7 @@ def build_parser() -> argparse.ArgumentParser:
     scrape.add_argument("-o", "--output", help="Output file (default: intelligent-web-scraper-<id>.<ext>)")
     scrape.add_argument("--browser", action="store_true", help="Always use the headless browser")
     scrape.add_argument("--no-robots", action="store_true", help="Ignore robots.txt")
-    scrape.add_argument("--regenerate", action="store_true", help="Ask Claude for a fresh schema")
+    scrape.add_argument("--regenerate", action="store_true", help="Ask the AI for a fresh schema")
     scrape.set_defaults(func=cmd_scrape)
 
     links = sub.add_parser("links", help="Print every link of a page as JSON (address and text)")
@@ -266,6 +339,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("setup", help="Download Chromium for the browser tier").set_defaults(func=cmd_setup)
     sub.add_parser("doctor", help="Check the installation").set_defaults(func=cmd_doctor)
+
+    provider = sub.add_parser("provider", help="Choose the AI: claude, chatgpt or gemini (asks when not given)")
+    provider.add_argument("name", nargs="?", help="claude, chatgpt or gemini")
+    provider.add_argument("--show", action="store_true", help="Print the chosen one ('' if none)")
+    provider.add_argument("--setup", action="store_true", help=argparse.SUPPRESS)   # installers
+    provider.set_defaults(func=cmd_provider)
+
+    ask = sub.add_parser("ask", help="One call to the chosen AI: request on stdin, JSON reply on stdout")
+    ask.add_argument("--model", default=None, help="fast, strong (default) or a model name")
+    ask.add_argument("--system", default=None, help="System prompt (one line)")
+    ask.add_argument("--timeout", type=_positive, default=get_settings().llm_timeout_s, help="Seconds")
+    ask.set_defaults(func=cmd_ask)
     return parser
 
 
@@ -275,7 +360,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):
         args = parser.parse_args(["serve", *(argv or [])])
-    if args.func is not cmd_doctor:              # doctor reports it itself
+    if args.func not in (cmd_doctor, cmd_ask, cmd_provider):   # doctor reports it itself; ask is for programs
         warn_if_outdated()
     try:
         return int(args.func(args) or 0)
