@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import __version__, llm
+from . import __version__, config, llm
 from .config import uploads_dir
 from .db import Database
 from .errors import UserError
@@ -129,6 +129,28 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
             "llm": {"ok": ok, "detail": detail},
             "browser": _browser_status(),
         }
+
+    @app.get("/api/settings")
+    def get_settings_api() -> dict[str, Any]:
+        return config.settings_payload()
+
+    @app.put("/api/settings")
+    async def put_settings_api(request: Request) -> dict[str, Any]:
+        try:
+            body = await request.json()
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Body must be a JSON object")
+        updates = body.get("values") if isinstance(body.get("values"), dict) else {
+            k: v for k, v in body.items() if k != "gemini_api_key"
+        }
+        api_key = body.get("gemini_api_key")
+        errors = config.save_settings(updates, gemini_api_key=api_key)
+        if errors:
+            raise HTTPException(status_code=400, detail="; ".join(errors))
+        invalidate_llm_status_cache()
+        return config.settings_payload()
 
     @app.post("/api/jobs")
     def create_job(req: JobRequest) -> dict[str, str]:

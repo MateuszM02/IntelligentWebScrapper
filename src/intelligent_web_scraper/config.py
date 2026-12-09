@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -136,6 +136,106 @@ class Settings:
     user_agent: str = DEFAULT_UA
     # How much trimmed HTML is sent to the AI (characters).
     sample_chars: int = 60_000
+
+
+ENV_MAP = {
+    "provider": "INTELLIGENT_WEB_SCRAPER_PROVIDER",
+    "model": "INTELLIGENT_WEB_SCRAPER_MODEL",
+    "claude_bin": "INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN",
+    "codex_bin": "INTELLIGENT_WEB_SCRAPER_CODEX_BIN",
+    "llm_timeout_s": "INTELLIGENT_WEB_SCRAPER_LLM_TIMEOUT",
+    "delay_s": "INTELLIGENT_WEB_SCRAPER_DELAY",
+    "http_timeout_s": "INTELLIGENT_WEB_SCRAPER_HTTP_TIMEOUT",
+    "scroll_pause_ms": "INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS",
+    "user_agent": "INTELLIGENT_WEB_SCRAPER_UA",
+    "sample_chars": "INTELLIGENT_WEB_SCRAPER_SAMPLE_CHARS",
+}
+
+
+def validate_settings_updates(updates: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Validate and coerce settings values for settings.json. Returns (cleaned, errors)."""
+    if not isinstance(updates, dict):
+        return {}, ["settings payload must be a JSON object"]
+    cleaned: dict[str, Any] = {}
+    errors: list[str] = []
+
+    if "provider" in updates:
+        val = updates["provider"]
+        if not isinstance(val, str) or (val.strip() and val.strip() not in PROVIDERS):
+            errors.append(f"provider must be one of {', '.join(PROVIDERS)} or empty")
+        else:
+            cleaned["provider"] = val.strip()
+
+    for text_key in ("model", "claude_bin", "codex_bin", "user_agent"):
+        if text_key in updates:
+            val = updates[text_key]
+            if not isinstance(val, str) or not val.strip():
+                errors.append(f"{text_key} must be a non-empty string")
+            else:
+                cleaned[text_key] = val.strip()
+
+    int_bounds = {
+        "llm_timeout_s": (5, 3600),
+        "scroll_pause_ms": (0, 30_000),
+        "sample_chars": (1000, 250_000),
+    }
+    for key, (lo, hi) in int_bounds.items():
+        if key in updates:
+            raw = updates[key]
+            if isinstance(raw, bool) or not isinstance(raw, int) or not (lo <= raw <= hi):
+                errors.append(f"{key} must be an integer between {lo} and {hi}")
+            else:
+                cleaned[key] = raw
+
+    float_bounds = {
+        "delay_s": (0.0, 60.0),
+        "http_timeout_s": (1.0, 300.0),
+    }
+    for key, (lo, hi) in float_bounds.items():
+        if key in updates:
+            raw = updates[key]
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not (lo <= float(raw) <= hi):
+                errors.append(f"{key} must be a number between {lo:g} and {hi:g}")
+            else:
+                cleaned[key] = round(float(raw), 3)
+
+    return cleaned, errors
+
+
+def save_settings(updates: dict[str, Any], gemini_api_key: str | None = None) -> list[str]:
+    """Validate and atomically save settings to settings.json (and optional Gemini key to .env)."""
+    cleaned, errors = validate_settings_updates(updates)
+    if gemini_api_key is not None and not isinstance(gemini_api_key, str):
+        errors.append("gemini_api_key must be a string")
+    if errors:
+        return errors
+
+    data = load_stored_settings()
+    data.update(cleaned)
+    _atomic_write_json(_settings_file(), data)
+    if isinstance(gemini_api_key, str) and gemini_api_key.strip():
+        store_gemini_key(gemini_api_key.strip())
+    return []
+
+
+def settings_payload() -> dict[str, Any]:
+    """Full settings state for the localhost UI (never exposes secrets)."""
+    effective = asdict(get_settings())
+    saved = load_stored_settings()
+    env_overrides = {
+        key: env_name
+        for key, env_name in ENV_MAP.items()
+        if os.environ.get(env_name) not in (None, "")
+    }
+    return {
+        "values": effective,
+        "saved": {k: saved[k] for k in ENV_MAP if k in saved},
+        "env_overrides": env_overrides,
+        "gemini_key_set": bool(gemini_key()),
+        "gemini_key_from_env": bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")),
+        "providers": PROVIDERS,
+        "data_dir": str(data_dir()),
+    }
 
 
 def _parse_int(raw: Any, default: int, minimum: int = 1) -> int:

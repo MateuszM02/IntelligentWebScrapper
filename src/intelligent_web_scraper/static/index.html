@@ -27,9 +27,13 @@
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
   #records { flex: 0 0 110px; width: 110px; }
   .hint { color: var(--muted); font-size: 13px; margin-top: 6px; }
-  input[type=text], input[type=number] {
+  input[type=text], input[type=number], input[type=password], select {
     background: var(--bg); color: var(--text); border: 1px solid var(--line);
     border-radius: 8px; padding: 10px 12px; font: inherit; min-width: 0; }
+  .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 12px; }
+  .settings-grid input, .settings-grid select { width: 100%; }
+  .env-tag { font-size: 11px; color: var(--warn); margin-left: 6px; }
+  .topbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
   #url { flex: 1 1 320px; }
   button { background: var(--accent); color: var(--accent-text); border: 0; border-radius: 8px;
            padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; }
@@ -73,10 +77,78 @@
 </head>
 <body>
 <main>
-  <h1>IntelligentWebScraper</h1>
-  <div class="sub">Paste a page with job offers or products, or choose a saved page / PDF. Runs on this computer only.</div>
+  <div class="topbar">
+    <div>
+      <h1>IntelligentWebScraper</h1>
+      <div class="sub">Paste a page with job offers or products, or choose a saved page / PDF. Runs on this computer only.</div>
+    </div>
+    <button id="toggle-settings" type="button" class="secondary">Settings</button>
+  </div>
 
   <div id="health"></div>
+
+  <div class="card" id="settings-card" hidden>
+    <div class="toolbar" style="margin-bottom:4px;">
+      <strong>Settings (saved to settings.json)</strong>
+      <span id="settings-dir" class="pill"></span>
+      <span style="flex:1"></span>
+      <button id="settings-reload" type="button" class="secondary">Reload</button>
+      <button id="settings-save" type="button">Save Settings</button>
+    </div>
+    <div class="hint">Every runtime config value is visible and editable here. Environment variables take precedence when set.</div>
+    <div class="settings-grid">
+      <div>
+        <label for="cfg-provider">AI Provider <span class="env-tag" id="env-provider"></span></label>
+        <select id="cfg-provider">
+          <option value="">(not chosen)</option>
+          <option value="claude">Claude (Claude CLI)</option>
+          <option value="chatgpt">ChatGPT (Codex CLI)</option>
+          <option value="gemini">Gemini (Gemini API)</option>
+        </select>
+      </div>
+      <div>
+        <label for="cfg-model">Model tier or name <span class="env-tag" id="env-model"></span></label>
+        <input id="cfg-model" type="text" placeholder="strong / fast / model name">
+      </div>
+      <div>
+        <label for="cfg-delay">Request delay (seconds) <span class="env-tag" id="env-delay_s"></span></label>
+        <input id="cfg-delay" type="number" min="0" max="60" step="0.1">
+      </div>
+      <div>
+        <label for="cfg-llm-timeout">LLM timeout (seconds) <span class="env-tag" id="env-llm_timeout_s"></span></label>
+        <input id="cfg-llm-timeout" type="number" min="5" max="3600" step="1">
+      </div>
+      <div>
+        <label for="cfg-http-timeout">HTTP timeout (seconds) <span class="env-tag" id="env-http_timeout_s"></span></label>
+        <input id="cfg-http-timeout" type="number" min="1" max="300" step="1">
+      </div>
+      <div>
+        <label for="cfg-scroll-pause">Browser scroll pause (ms) <span class="env-tag" id="env-scroll_pause_ms"></span></label>
+        <input id="cfg-scroll-pause" type="number" min="0" max="30000" step="100">
+      </div>
+      <div>
+        <label for="cfg-sample-chars">Max trimmed HTML chars sent to AI <span class="env-tag" id="env-sample_chars"></span></label>
+        <input id="cfg-sample-chars" type="number" min="1000" max="250000" step="1000">
+      </div>
+      <div>
+        <label for="cfg-claude-bin">Claude CLI binary <span class="env-tag" id="env-claude_bin"></span></label>
+        <input id="cfg-claude-bin" type="text">
+      </div>
+      <div>
+        <label for="cfg-codex-bin">Codex CLI binary <span class="env-tag" id="env-codex_bin"></span></label>
+        <input id="cfg-codex-bin" type="text">
+      </div>
+      <div>
+        <label for="cfg-ua">User-Agent <span class="env-tag" id="env-user_agent"></span></label>
+        <input id="cfg-ua" type="text">
+      </div>
+      <div>
+        <label for="cfg-gemini-key">Gemini API key (write-only) <span class="env-tag" id="env-gemini-key"></span></label>
+        <input id="cfg-gemini-key" type="password" autocomplete="off" placeholder="Leave blank to keep existing key">
+      </div>
+    </div>
+    <div id="settings-status" class="hint" style="margin-top:10px;"></div>
+  </div>
 
   <div class="card">
     <form id="form" class="row">
@@ -355,7 +427,80 @@ async function loadJobs() {
   } catch (e) { box.textContent = e.message; }
 }
 
-loadHealth(); loadJobs();
+async function loadSettings() {
+  try {
+    const s = await api('/api/settings');
+    const v = s.values || {};
+    $('cfg-provider').value = v.provider || '';
+    $('cfg-model').value = v.model || 'strong';
+    $('cfg-delay').value = v.delay_s ?? 1.5;
+    $('cfg-llm-timeout').value = v.llm_timeout_s ?? 300;
+    $('cfg-http-timeout').value = v.http_timeout_s ?? 30;
+    $('cfg-scroll-pause').value = v.scroll_pause_ms ?? 1200;
+    $('cfg-sample-chars').value = v.sample_chars ?? 60000;
+    $('cfg-claude-bin').value = v.claude_bin || 'claude';
+    $('cfg-codex-bin').value = v.codex_bin || 'codex';
+    $('cfg-ua').value = v.user_agent || '';
+    $('cfg-gemini-key').value = '';
+    $('settings-dir').textContent = s.data_dir || '';
+    const overrides = s.env_overrides || {};
+    ['provider','model','delay_s','llm_timeout_s','http_timeout_s','scroll_pause_ms','sample_chars','claude_bin','codex_bin','user_agent'].forEach(k => {
+      const tag = $('env-' + k);
+      if (tag) tag.textContent = overrides[k] ? `(env: ${overrides[k]})` : '';
+    });
+    const gTag = $('env-gemini-key');
+    if (gTag) gTag.textContent = s.gemini_key_from_env ? '(from env)' : (s.gemini_key_set ? '(saved in .env)' : '(not set)');
+  } catch (e) {
+    $('settings-status').className = 'hint err';
+    $('settings-status').textContent = 'Could not load settings: ' + e.message;
+  }
+}
+
+async function saveSettings() {
+  const status = $('settings-status');
+  status.className = 'hint';
+  status.textContent = 'Saving…';
+  try {
+    const payload = {
+      values: {
+        provider: $('cfg-provider').value,
+        model: $('cfg-model').value.trim(),
+        delay_s: parseFloat($('cfg-delay').value),
+        llm_timeout_s: parseInt($('cfg-llm-timeout').value, 10),
+        http_timeout_s: parseFloat($('cfg-http-timeout').value),
+        scroll_pause_ms: parseInt($('cfg-scroll-pause').value, 10),
+        sample_chars: parseInt($('cfg-sample-chars').value, 10),
+        claude_bin: $('cfg-claude-bin').value.trim(),
+        codex_bin: $('cfg-codex-bin').value.trim(),
+        user_agent: $('cfg-ua').value.trim(),
+      },
+    };
+    const key = $('cfg-gemini-key').value.trim();
+    if (key) payload.gemini_api_key = key;
+    await api('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    status.className = 'hint ok';
+    status.textContent = 'Settings saved cleanly to settings.json.';
+    await loadSettings();
+    await loadHealth();
+  } catch (e) {
+    status.className = 'hint err';
+    status.textContent = 'Error: ' + e.message;
+  }
+}
+
+$('toggle-settings').addEventListener('click', () => {
+  const card = $('settings-card');
+  card.hidden = !card.hidden;
+  if (!card.hidden) loadSettings();
+});
+$('settings-reload').addEventListener('click', loadSettings);
+$('settings-save').addEventListener('click', saveSettings);
+
+loadHealth(); loadJobs(); loadSettings();
 </script>
 </body>
 </html>
