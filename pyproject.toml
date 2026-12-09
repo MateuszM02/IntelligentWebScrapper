@@ -25,6 +25,7 @@ dev = ["pytest>=8.0", "pytest-timeout>=2.3", "pytest-xdist>=3.6", "reportlab>=4.
 
 [project.scripts]
 intelligent-web-scraper = "intelligent_web_scraper.cli:main"
+intelligentWebScraper = "intelligent_web_scraper.cli:main"
 
 [tool.hatch.version]
 path = "src/intelligent_web_scraper/__init__.py"

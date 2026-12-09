@@ -138,11 +138,11 @@
         <label for="cfg-codex-bin">Codex CLI binary <span class="env-tag" id="env-codex_bin"></span></label>
         <input id="cfg-codex-bin" type="text">
       </div>
-      <div>
+      <div style="grid-column: 1 / -1;">
         <label for="cfg-ua">User-Agent <span class="env-tag" id="env-user_agent"></span></label>
         <input id="cfg-ua" type="text">
       </div>
-      <div>
+      <div style="grid-column: 1 / -1;">
         <label for="cfg-gemini-key">Gemini API key (write-only) <span class="env-tag" id="env-gemini-key"></span></label>
         <input id="cfg-gemini-key" type="password" autocomplete="off" placeholder="Leave blank to keep existing key">
       </div>
@@ -177,7 +177,7 @@
       <summary>Options (mandatory/forbidden columns, limits &amp; crawl mode)</summary>
       <div class="opts">
         <div><label for="pages">Max pages (optional; also counts "show more" clicks)</label>
-             <input id="pages" type="number" min="1" max="1000" placeholder="no limit"></div>
+             <input id="pages" type="number" min="1" max="1000" placeholder="no limit" style="width:100%;"></div>
         <div><label for="only-new">Mandatory columns (only these fields)</label>
              <ul class="chips" id="only-list" aria-label="Fields to keep"></ul>
              <div class="adder"><input id="only-new" type="text" autocomplete="off" placeholder="e.g. title, salary, url">

@@ -298,24 +298,42 @@ def _records(value: str) -> int:
     return number
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="intelligent-web-scraper", description="Scrape job offers and deals.")
-    parser.add_argument("--version", action="version", version=f"intelligent-web-scraper {__version__}")
-    sub = parser.add_subparsers(dest="command")
+EXAMPLES = """\
+examples:
+  intelligent-web-scraper                                  open the localhost Web UI (http://127.0.0.1:8765)
+  intelligent-web-scraper --port 9000 --no-browser         start the Web UI on port 9000 without opening a tab
+  intelligent-web-scraper scrape URL -n 100 --fields title,salary,url --exclude logo
+  intelligent-web-scraper links URL                        print all links on a page as JSON
+  intelligent-web-scraper provider                         choose Claude, ChatGPT or Gemini
+  intelligent-web-scraper doctor                           check AI, Chromium, and version status
+"""
 
-    serve = sub.add_parser("serve", help="Start the local web UI (default)")
-    serve.add_argument("--port", type=int, default=8765)
-    serve.add_argument("--no-browser", action="store_true", help="Don't open a browser tab")
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="intelligent-web-scraper",
+        description="Local web scraper for job offers, deals, and structured tables. "
+                    "Running with no subcommand opens the localhost Web UI.",
+        epilog=EXAMPLES,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--version", action="version", version=f"intelligent-web-scraper {__version__}",
+                        help="show program version and exit")
+    sub = parser.add_subparsers(dest="command", title="subcommands")
+
+    serve = sub.add_parser("serve", help="Start the local web UI (default when run with no subcommand)")
+    serve.add_argument("--port", type=int, default=8765, help="localhost port to bind (default: 8765)")
+    serve.add_argument("--no-browser", action="store_true", help="Don't open a browser tab automatically")
     serve.set_defaults(func=cmd_serve)
 
     scrape = sub.add_parser("scrape", help="Scrape a URL, file or folder from the terminal")
     scrape.add_argument("url", help="web address, or the path of an HTML/PDF/text/JSON file or folder")
-    scrape.add_argument("--fields", help="Only these fields, comma-separated")
-    scrape.add_argument("--exclude", help="Leave out these fields, comma-separated")
+    scrape.add_argument("--fields", help="Mandatory columns to keep, comma-separated (0 LLM calls when matched directly)")
+    scrape.add_argument("--exclude", help="Forbidden columns to leave out, comma-separated")
     scrape.add_argument(
         "--field-match", choices=FIELD_MATCH_MODES, default="llm",
-        help="How --fields / --exclude find columns. llm (default): by meaning, e.g. 'pay' finds 'salary'; "
-             "uses an LLM call (the AI you chose) when a name is not an exact column name. "
+        help="How --fields / --exclude find columns. llm (default): exact/normalized match first (0 LLM calls), "
+             "LLM checks only unmatched names (and skips schema LLM call when cached columns already match). "
              "exact: exact column names only, no LLM call",
     )
     scrape.add_argument(

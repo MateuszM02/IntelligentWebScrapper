@@ -242,7 +242,11 @@ asks the AI for a new one automatically.
 SQLite database in your OS app-data folder (`intelligent-web-scraper`), or set `INTELLIGENT_WEB_SCRAPER_HOME`.
 `intelligent-web-scraper doctor` prints the exact path.
 
-## Settings (environment variables)
+## Settings (Web UI & environment variables)
+
+Click **Settings** in the localhost web UI (`intelligent-web-scraper` or `intelligentWebScraper`, default `http://127.0.0.1:8765`) to view and edit all runtime settings, manage cached site schemas, and save reusable URL + mandatory/forbidden column presets (`settings.json` / `presets.json` in your data folder). Environment variables override saved settings when set and are badged in the UI.
+
+**Mandatory & forbidden column lists:** Under **Options**, list mandatory columns (`Only these fields`) and forbidden columns (`Leave out these fields`). Columns that match directly (including case/separator normalization) make **0 LLM calls**; the AI checks only unmatched column names, and **skips schema regeneration completely** when cached columns already cover every mandatory column.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -252,7 +256,9 @@ SQLite database in your OS app-data folder (`intelligent-web-scraper`), or set `
 | `INTELLIGENT_WEB_SCRAPER_LLM_TIMEOUT` | `300` | Seconds for one AI call |
 | `GEMINI_API_KEY` | the saved key | Gemini API key (wins over the saved one) |
 | `INTELLIGENT_WEB_SCRAPER_DELAY` | `1.5` | Seconds between page requests |
-| `INTELLIGENT_WEB_SCRAPER_HOME` | OS app-data | Where the database lives |
+| `INTELLIGENT_WEB_SCRAPER_HTTP_TIMEOUT` | `30` | Seconds for one HTTP page request |
+| `INTELLIGENT_WEB_SCRAPER_SAMPLE_CHARS` | `60000` | Max trimmed HTML chars sent to AI for schema generation |
+| `INTELLIGENT_WEB_SCRAPER_HOME` | OS app-data | Where the database and settings live |
 | `INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS` | `1200` | Wait after each click / scroll for new items to appear |
 | `INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER` | unset | `1` = installer skips the Chromium download |
 | `INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL` | unset | `1` = installer installs Git / the AI's CLI without asking |

@@ -137,3 +137,14 @@ def test_cli_ask_answers_other_programs_in_json(fake_claude, monkeypatch, capsys
     fake_claude.set_mode("fail")
     monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"x")))
     assert main(["ask"]) == 1 and "Claude CLI failed" in capsys.readouterr().err
+
+
+def test_cli_help_lists_all_subcommands_and_flags(capsys):
+    import pytest  # noqa: PLC0415
+
+    with pytest.raises(SystemExit) as exc:
+        main(["--help"])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    for token in ("--version", "serve", "scrape", "links", "setup", "doctor", "provider", "ask"):
+        assert token in out
