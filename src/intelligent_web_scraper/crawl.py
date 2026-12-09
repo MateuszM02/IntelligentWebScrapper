@@ -94,10 +94,14 @@ class WebCrawl:
         fetcher_factory: FetcherFactory,
         sleep: Callable[[float], None],
         log: Log,
+        match_fields=None,
+        field_cache: dict[str, list[str]] | None = None,
     ) -> None:
         self.url, self.opts, self.settings = url, opts, settings
         self.collector, self.extractor, self.log = collector, extractor, log
         self._fetchers, self._factory, self._sleep = fetchers, fetcher_factory, sleep
+        self._match_fields = match_fields
+        self._field_cache = field_cache
         self.key = host_key(url)
         self.max_pages = min(opts.max_pages or MAX_PAGES, MAX_PAGES)
         self.pages = 0                    # pages (or batches) read so far
@@ -191,7 +195,13 @@ class WebCrawl:
                 raise
             can_generate = tier == tiers[-1] or not looks_like_js_shell(page.html)
             extraction = self.extractor.extract(
-                self.key, page, regenerate=self.opts.regenerate_schema, can_generate=can_generate
+                self.key, page,
+                regenerate=self.opts.regenerate_schema,
+                can_generate=can_generate,
+                required_fields=self.opts.fields if self.opts.field_match == "llm" else None,
+                forbidden_fields=self.opts.exclude or None,
+                match_fields=self._match_fields,
+                field_cache=self._field_cache,
             )
             if extraction:
                 self.extraction, self.tier, self.pages = extraction, tier, 1

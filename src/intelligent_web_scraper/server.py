@@ -233,6 +233,29 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
             headers={"Content-Disposition": f'attachment; filename="intelligent-web-scraper-{job_id}.{ext}"'},
         )
 
+    @app.get("/api/presets")
+    def list_presets_api() -> dict[str, Any]:
+        return config.load_presets()
+
+    @app.post("/api/presets")
+    async def save_preset_api(request: Request) -> dict[str, Any]:
+        try:
+            body = await request.json()
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Body must be a JSON object")
+        errors = config.save_preset(str(body.get("name") or ""), body)
+        if errors:
+            raise HTTPException(status_code=400, detail="; ".join(errors))
+        return {"ok": True, "presets": config.load_presets()}
+
+    @app.delete("/api/presets/{name}")
+    def delete_preset_api(name: str) -> dict[str, Any]:
+        if not config.delete_preset(name):
+            raise HTTPException(status_code=404, detail="Unknown preset")
+        return {"ok": True, "presets": config.load_presets()}
+
     @app.get("/api/schemas")
     def list_schemas() -> list[dict[str, Any]]:
         return database.list_schemas()

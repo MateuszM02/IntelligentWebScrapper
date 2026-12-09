@@ -227,6 +227,8 @@ def generate_schema(
     page_html: str,
     feedback: str | None = None,
     settings: Settings | None = None,
+    required_fields: list[str] | None = None,
+    forbidden_fields: list[str] | None = None,
 ) -> dict[str, Any]:
     """One LLM call -> validated schema. Raises LLMError / SchemaError."""
     s = settings or get_settings()
@@ -234,6 +236,10 @@ def generate_schema(
     if len(sample) < 200:
         raise LLMError("The page has almost no HTML to analyse (empty or blocked response)")
     parts = [INSTRUCTIONS, f"PAGE URL: {url}"]
+    if required_fields:
+        parts.append("MANDATORY COLUMNS (extract every one of these if visible on the page): " + ", ".join(required_fields))
+    if forbidden_fields:
+        parts.append("FORBIDDEN COLUMNS (do NOT include these fields in the schema): " + ", ".join(forbidden_fields))
     if feedback:
         parts.append(f"YOUR PREVIOUS ATTEMPT FAILED: {feedback}\nFix the selectors.")
     parts.append("HTML:\n" + sample)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import re
 from typing import Any, Callable
 
 from .db import Database
@@ -33,6 +34,39 @@ class ScrapeOptions:
         return asdict(self)
 
 
+def normalize_column_name(name: str) -> str:
+    """Canonical form for deterministic column matching (case- and separator-insensitive)."""
+    return re.sub(r"[\s\-./]+", "_", (name or "").strip().lower()).strip("_")
+
+
+def match_columns_deterministically(
+    requested: list[str], available: list[str],
+) -> tuple[dict[str, list[str]], list[str]]:
+    """Match requested column names to available columns with 0 LLM calls.
+
+    Returns (matched_map, unmatched_names). Checks exact name first, then case/separator-normalized name.
+    """
+    avail_set = set(available)
+    by_norm: dict[str, list[str]] = {}
+    for col in available:
+        norm = normalize_column_name(col)
+        if norm:
+            by_norm.setdefault(norm, []).append(col)
+
+    matched: dict[str, list[str]] = {}
+    unmatched: list[str] = []
+    for name in dict.fromkeys(requested):
+        if name in avail_set:
+            matched[name] = [name]
+        else:
+            norm = normalize_column_name(name)
+            if norm and norm in by_norm:
+                matched[name] = list(by_norm[norm])
+            else:
+                unmatched.append(name)
+    return matched, unmatched
+
+
 def filter_fields(row: dict[str, Any], include: list[str] | None, exclude: list[str]) -> dict[str, Any]:
     out = {k: v for k, v in row.items() if k not in exclude}
     if include:
@@ -58,6 +92,7 @@ class Collector:
         opts: ScrapeOptions,
         match_fields: FieldMatcher | None = None,
         log: Callable[[str], None] = lambda msg: None,
+        shared_mapping: dict[str, list[str]] | None = None,
     ) -> None:
         self.db, self.job_id, self.opts = db, job_id, opts
         self.limit = opts.max_records
@@ -66,21 +101,38 @@ class Collector:
         self._match = match_fields if opts.field_match == "llm" else None
         self._log = log
         self._columns: set[str] = set()
-        self._mapping: dict[str, list[str]] = {}      # what the AI matched so far (kept if a later call fails)
+        self._mapping: dict[str, list[str]] = shared_mapping if shared_mapping is not None else {}
         self._include, self._exclude = opts.fields, opts.exclude
+        self.missing_mandatory: list[str] = []
 
     def _resolve_fields(self, rows: list[dict[str, Any]]) -> None:
-        """Smart mode: map the requested names onto the columns, again only when new columns appear.
+        """Match mandatory (fields) & forbidden (exclude) column names.
 
-        Names that already are column names are kept as they are; the AI is asked only about the rest.
+        1. Exact and case/separator-normalized matches are resolved deterministically (0 LLM calls).
+        2. Only genuinely unmatched names are sent to the AI, and only when new columns appear.
         """
         wanted = [*(self.opts.fields or []), *self.opts.exclude]
         columns = {k for row in rows for k in row}
         if self._match is None or not wanted or columns <= self._columns:
             return
+        prev_columns = set(self._columns)
         self._columns |= columns
-        unknown = [name for name in dict.fromkeys(wanted) if name not in self._columns]
-        new = self._match(unknown, sorted(self._columns)) if unknown else {}
+        sorted_cols = sorted(self._columns)
+
+        det_matched, unknown = match_columns_deterministically(wanted, sorted_cols)
+        for name, cols in det_matched.items():
+            self._mapping[name] = list(dict.fromkeys([*self._mapping.get(name, []), *cols]))
+
+        # Ask LLM only for names not matched deterministically, and skip already-resolved names if no new columns arrived
+        to_ask = [
+            name for name in unknown
+            if name not in self._mapping or not self._mapping[name] or (columns - prev_columns)
+        ]
+        # Avoid re-asking LLM if Extractor already resolved all `to_ask` against the exact same column set
+        if not prev_columns and to_ask and all(name in self._mapping for name in to_ask):
+            to_ask = []
+
+        new = self._match(to_ask, sorted_cols) if to_ask else {}
         if new:
             found = ", ".join(f"{n} -> {'/'.join(cols) or '(none)'}" for n, cols in new.items())
             self._log(f"Matched field names with the AI: {found}.")
@@ -90,14 +142,24 @@ class Collector:
         def expand(names: list[str]) -> list[str]:
             out: list[str] = []
             for name in names:
-                for col in [name] if name in self._columns else self._mapping.get(name, []):
-                    if col not in out:
+                resolved = [name] if name in self._columns else self._mapping.get(name, [])
+                for col in resolved:
+                    if col in self._columns and col not in out:
                         out.append(col)
             return out
 
-        # Nothing matched at all: keep the names as typed, so the result is the same as exact mode.
-        self._include = (expand(self.opts.fields) or self.opts.fields) if self.opts.fields else None
+        # Forbidden columns are always strictly excluded; mandatory columns track any unresolved names
         self._exclude = expand(self.opts.exclude)
+        if self.opts.fields:
+            expanded_inc = expand(self.opts.fields)
+            self._include = expanded_inc or self.opts.fields
+            self.missing_mandatory = [
+                name for name in self.opts.fields
+                if not ([name] if name in self._columns else [c for c in self._mapping.get(name, []) if c in self._columns])
+            ]
+        else:
+            self._include = None
+            self.missing_mandatory = []
 
     @property
     def full(self) -> bool:

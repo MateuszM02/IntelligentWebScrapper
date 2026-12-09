@@ -160,18 +160,28 @@
       <input id="file" type="file" hidden accept=".html,.htm,.xhtml,.mhtml,.mht,.pdf,.txt,.md,.json">
     </form>
     <div class="hint">Stops at the number of records, or at <em>Max pages</em> (in Options) if that comes first.</div>
+    <div class="toolbar" style="margin-top:10px; margin-bottom:0;">
+      <select id="preset-select" aria-label="Saved scrape preset" style="min-width:180px;">
+        <option value="">Saved presets…</option>
+      </select>
+      <button id="preset-apply" type="button" class="secondary">Apply</button>
+      <input id="preset-name" type="text" placeholder="Save current options as preset…" style="flex:1 1 180px;">
+      <button id="preset-save" type="button" class="secondary">Save Preset</button>
+      <button id="preset-delete" type="button" class="secondary" disabled>Delete</button>
+    </div>
     <details>
-      <summary>Options</summary>
+      <summary>Options (mandatory/forbidden columns, limits &amp; crawl mode)</summary>
       <div class="opts">
         <div><label for="pages">Max pages (optional; also counts "show more" clicks)</label>
              <input id="pages" type="number" min="1" max="1000" placeholder="no limit"></div>
-        <div><label for="only-new">Only these fields</label>
+        <div><label for="only-new">Mandatory columns (only these fields)</label>
              <ul class="chips" id="only-list" aria-label="Fields to keep"></ul>
-             <div class="adder"><input id="only-new" type="text" autocomplete="off" placeholder="e.g. salary">
-               <button id="only-add" type="button" class="secondary">Add</button></div></div>
-        <div><label for="skip-new">Leave out these fields</label>
+             <div class="adder"><input id="only-new" type="text" autocomplete="off" placeholder="e.g. title, salary, url">
+               <button id="only-add" type="button" class="secondary">Add</button></div>
+             <div class="hint">Matched directly first (0 LLM calls). LLM checks only unmatched names; skips schema LLM call if cached columns already match.</div></div>
+        <div><label for="skip-new">Forbidden columns (leave out these fields)</label>
              <ul class="chips" id="skip-list" aria-label="Fields to leave out"></ul>
-             <div class="adder"><input id="skip-new" type="text" autocomplete="off" placeholder="e.g. description">
+             <div class="adder"><input id="skip-new" type="text" autocomplete="off" placeholder="e.g. description, logo">
                <button id="skip-add" type="button" class="secondary">Add</button></div></div>
         <div>
           <label class="check"><input id="exactfields" type="checkbox" aria-describedby="exactfields-hint"> Only exact matches</label>
@@ -500,7 +510,82 @@ $('toggle-settings').addEventListener('click', () => {
 $('settings-reload').addEventListener('click', loadSettings);
 $('settings-save').addEventListener('click', saveSettings);
 
-loadHealth(); loadJobs(); loadSettings();
+let presetsCache = {};
+
+async function loadPresets() {
+  try {
+    presetsCache = await api('/api/presets');
+    const sel = $('preset-select');
+    const prev = sel.value;
+    sel.replaceChildren(el('option', { value: '' }, Object.keys(presetsCache).length ? 'Saved presets…' : 'No saved presets yet'));
+    Object.keys(presetsCache).sort().forEach(name => {
+      sel.append(el('option', { value: name }, name));
+    });
+    if (prev && presetsCache[prev]) sel.value = prev;
+    $('preset-delete').disabled = !sel.value;
+  } catch (_) {}
+}
+
+$('preset-select').addEventListener('change', () => {
+  $('preset-delete').disabled = !$('preset-select').value;
+});
+
+$('preset-apply').addEventListener('click', () => {
+  const name = $('preset-select').value;
+  const p = presetsCache[name];
+  if (!p) return;
+  if (p.url) $('url').value = p.url;
+  if (p.max_records) $('records').value = p.max_records;
+  $('pages').value = p.max_pages || '';
+  fieldLists.only = [...(p.fields || [])];
+  fieldLists.skip = [...(p.exclude || [])];
+  renderFieldList('only'); renderFieldList('skip');
+  $('exactfields').checked = p.field_match === 'exact';
+  renderFieldMatchHint();
+  $('robots').checked = p.respect_robots !== false;
+  $('browser').checked = !!p.force_browser;
+  setStatus(`Applied preset "${name}".`, 'ok');
+});
+
+$('preset-save').addEventListener('click', async () => {
+  const name = $('preset-name').value.trim();
+  if (!name) { setStatus('Enter a preset name first.', 'err'); return; }
+  addFields('only'); addFields('skip');
+  try {
+    await api('/api/presets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        url: $('url').value.trim(),
+        max_records: parseInt($('records').value, 10) || 100,
+        max_pages: parseInt($('pages').value, 10) || null,
+        fields: [...fieldLists.only],
+        exclude: [...fieldLists.skip],
+        field_match: $('exactfields').checked ? 'exact' : 'llm',
+        respect_robots: $('robots').checked,
+        force_browser: $('browser').checked,
+      }),
+    });
+    $('preset-name').value = '';
+    await loadPresets();
+    $('preset-select').value = name;
+    $('preset-delete').disabled = false;
+    setStatus(`Saved preset "${name}".`, 'ok');
+  } catch (e) { setStatus(e.message, 'err'); }
+});
+
+$('preset-delete').addEventListener('click', async () => {
+  const name = $('preset-select').value;
+  if (!name) return;
+  try {
+    await api('/api/presets/' + encodeURIComponent(name), { method: 'DELETE' });
+    await loadPresets();
+    setStatus(`Deleted preset "${name}".`, 'ok');
+  } catch (e) { setStatus(e.message, 'err'); }
+});
+
+loadHealth(); loadJobs(); loadSettings(); loadPresets();
 </script>
 </body>
 </html>

@@ -238,6 +238,57 @@ def settings_payload() -> dict[str, Any]:
     }
 
 
+def _presets_file() -> Path:
+    return data_dir() / "presets.json"
+
+
+def load_presets() -> dict[str, dict[str, Any]]:
+    try:
+        data = json.loads(_presets_file().read_text(encoding="utf-8"))
+        return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, dict)} if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_preset(name: str, preset: dict[str, Any]) -> list[str]:
+    clean_name = (name or "").strip()
+    if not clean_name or len(clean_name) > 80:
+        return ["preset name must be 1-80 characters"]
+    if not isinstance(preset, dict):
+        return ["preset must be an object"]
+    fields = preset.get("fields") or []
+    exclude = preset.get("exclude") or []
+    if not isinstance(fields, list) or not all(isinstance(x, str) for x in fields):
+        return ["fields must be a list of strings"]
+    if not isinstance(exclude, list) or not all(isinstance(x, str) for x in exclude):
+        return ["exclude must be a list of strings"]
+    field_match = preset.get("field_match", "llm")
+    if field_match not in ("llm", "exact"):
+        return ["field_match must be 'llm' or 'exact'"]
+    presets = load_presets()
+    presets[clean_name] = {
+        "url": str(preset.get("url") or "").strip(),
+        "max_records": int(preset.get("max_records") or 100),
+        "max_pages": int(preset["max_pages"]) if preset.get("max_pages") else None,
+        "fields": [f.strip() for f in fields if f.strip()],
+        "exclude": [f.strip() for f in exclude if f.strip()],
+        "field_match": field_match,
+        "respect_robots": bool(preset.get("respect_robots", True)),
+        "force_browser": bool(preset.get("force_browser", False)),
+    }
+    _atomic_write_json(_presets_file(), presets)
+    return []
+
+
+def delete_preset(name: str) -> bool:
+    presets = load_presets()
+    if name not in presets:
+        return False
+    del presets[name]
+    _atomic_write_json(_presets_file(), presets)
+    return True
+
+
 def _parse_int(raw: Any, default: int, minimum: int = 1) -> int:
     try:
         val = int(raw)

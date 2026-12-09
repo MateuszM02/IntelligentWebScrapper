@@ -55,7 +55,11 @@ class Pipeline:
         self._explicit_settings = settings
         self._factory = fetcher_factory
         self._generate = schema_generator or (
-            lambda url, html, feedback: llm.generate_schema(url, html, feedback, self.settings)
+            lambda url, html, feedback, required_fields=None, forbidden_fields=None: llm.generate_schema(
+                url, html, feedback, self.settings,
+                required_fields=required_fields,
+                forbidden_fields=forbidden_fields,
+            )
         )
         self._sleep = sleep
 
@@ -78,16 +82,24 @@ class Pipeline:
         self.db.update_job(job_id, status="running")
         fetchers: dict[str, Fetcher] = {}
         try:
-            collector = Collector(self.db, job_id, options, lambda names, cols: self._match_fields(names, cols, log), log)
+            shared_mapping: dict[str, list[str]] = {}
+            matcher = (lambda names, cols: self._match_fields(names, cols, log)) if options.field_match == "llm" else None
+            collector = Collector(
+                self.db, job_id, options,
+                matcher, log, shared_mapping=shared_mapping,
+            )
             extractor = Extractor(self.db, self._generate, log)
             source = resolve_source(options.url)
             if source.kind == "web":
                 method = WebCrawl(
                     source.location, options, self.settings, collector, extractor,
                     fetchers, self._factory, self._sleep, log,
+                    match_fields=matcher, field_cache=shared_mapping,
                 ).run()
             else:
-                method = self._scrape_local(options, source, log, collector, extractor)
+                method = self._scrape_local(options, source, log, collector, extractor, matcher, shared_mapping)
+            if collector.missing_mandatory:
+                log(f"Warning: mandatory column(s) not found on page: {', '.join(collector.missing_mandatory)}.")
             self.db.update_job(job_id, status="done", method=method, finished_at=time.time())
             log(f"Done: {collector.total} items ({method}).")
         except (UserError, FetchError, llm.LLMError, SchemaError) as exc:
@@ -108,6 +120,8 @@ class Pipeline:
         log: Callable[[str], None],
         collector: Collector,
         extractor: Extractor,
+        matcher=None,
+        field_cache: dict[str, list[str]] | None = None,
     ) -> str:
         path = Path(source.location)
         is_dir = source.kind == "dir"
@@ -125,7 +139,11 @@ class Pipeline:
             log(f"Reading {file.name}{label}…")
             before = collector.total
             try:
-                used = self._read_local_file(file, opts, collector, extractor, log, {"source_file": file.name} if is_dir else None)
+                used = self._read_local_file(
+                    file, opts, collector, extractor, log,
+                    {"source_file": file.name} if is_dir else None,
+                    matcher=matcher, field_cache=field_cache,
+                )
             except (UserError, llm.LLMError, SchemaError) as exc:
                 if not is_dir:
                     raise
@@ -145,6 +163,8 @@ class Pipeline:
         extractor: Extractor,
         log: Callable[[str], None],
         extra: dict | None,
+        matcher=None,
+        field_cache: dict[str, list[str]] | None = None,
     ) -> str:
         ext = path.suffix.lower()
         if ext in HTML_EXT or ext in MHTML_EXT:
@@ -155,7 +175,14 @@ class Pipeline:
                 "page again after it has fully loaded, or scrape the live URL instead."
             )
             try:
-                extraction = extractor.extract(_local_key(original, path), page, regenerate=opts.regenerate_schema)
+                extraction = extractor.extract(
+                    _local_key(original, path), page,
+                    regenerate=opts.regenerate_schema,
+                    required_fields=opts.fields if opts.field_match == "llm" else None,
+                    forbidden_fields=opts.exclude or None,
+                    match_fields=matcher,
+                    field_cache=field_cache,
+                )
             except llm.LLMError:
                 if looks_like_js_shell(html) or len(html) < 400:
                     raise ScrapeError(shell_msg) from None
