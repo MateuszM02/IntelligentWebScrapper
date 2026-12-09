@@ -43,9 +43,10 @@ class JobRequest(BaseModel):
 
 def _hostname(value: str) -> str:
     """'localhost:8765' -> 'localhost'; '[::1]:8765' -> '[::1]'."""
-    if value.startswith("["):
-        return value.split("]")[0] + "]"
-    return value.split(":")[0]
+    v = value.strip().lower()
+    if v.startswith("["):
+        return v.split("]")[0] + "]"
+    return v.split(":")[0]
 
 
 def _cleanup_uploads() -> None:
@@ -61,8 +62,13 @@ def _cleanup_uploads() -> None:
 _llm_cache: dict[str, Any] = {"at": 0.0, "value": None}
 
 
+def invalidate_llm_status_cache() -> None:
+    """Force the next /api/health call to re-check LLM readiness (called after settings updates)."""
+    _llm_cache.update(at=0.0, value=None)
+
+
 def _llm_status_cached() -> tuple[bool, str]:
-    if time.time() - _llm_cache["at"] > 60:
+    if _llm_cache["value"] is None or time.time() - _llm_cache["at"] > 60:
         _llm_cache.update(at=time.time(), value=llm.status())
     return _llm_cache["value"]
 
@@ -103,11 +109,11 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
     @app.middleware("http")
     async def local_only(request: Request, call_next):  # type: ignore[no-untyped-def]
         # Blocks DNS-rebinding and cross-site requests from web pages you visit.
-        host = request.headers.get("host", "")
+        host = request.headers.get("host", "").strip()
         if _hostname(host) not in LOCAL_HOSTS:
             return JSONResponse({"detail": "Forbidden host"}, status_code=403)
         origin = request.headers.get("origin")
-        if origin and origin.split("://", 1)[-1] != host:
+        if origin and origin.split("://", 1)[-1].rstrip("/").lower() != host.lower():
             return JSONResponse({"detail": "Forbidden origin"}, status_code=403)
         return await call_next(request)
 
@@ -154,7 +160,13 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
                 status_code=400,
                 detail="Unsupported file type. Supported: " + ", ".join(sorted(SUPPORTED_EXT)),
             )
-        if int(request.headers.get("content-length") or 0) > MAX_UPLOAD_BYTES:
+        try:
+            content_length = int(request.headers.get("content-length") or 0)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header") from exc
+        if content_length < 0:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header")
+        if content_length > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="File is larger than 100 MB")
         folder = uploads_dir() / uuid.uuid4().hex[:12]
         folder.mkdir(parents=True)

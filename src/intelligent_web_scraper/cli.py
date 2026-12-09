@@ -30,8 +30,11 @@ def _utf8_console() -> None:
 def _free_port(preferred: int) -> int:
     for port in range(preferred, preferred + 30):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            if s.connect_ex(("127.0.0.1", port)) != 0:
-                return port
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return port
     raise SystemExit(f"No free port found near {preferred}")
 
 
@@ -357,9 +360,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     _utf8_console()
     parser = build_parser()
-    args = parser.parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    # Bare `intelligent-web-scraper --port 9000 --no-browser` defaults to `serve` seamlessly
+    if raw_argv and raw_argv[0] in ("--port", "--no-browser") or (raw_argv and raw_argv[0].startswith("--port=")):
+        raw_argv = ["serve", *raw_argv]
+    args = parser.parse_args(raw_argv)
     if not getattr(args, "func", None):
-        args = parser.parse_args(["serve", *(argv or [])])
+        args = parser.parse_args(["serve", *raw_argv])
     if args.func not in (cmd_doctor, cmd_ask, cmd_provider):   # doctor reports it itself; ask is for programs
         warn_if_outdated()
     try:

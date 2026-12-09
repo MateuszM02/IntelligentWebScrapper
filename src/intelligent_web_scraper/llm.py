@@ -102,8 +102,10 @@ def _claude(text: str, model: str, system: str, s: Settings) -> tuple[str, dict[
         detail = (str(reply.get("result") or "") if isinstance(reply, dict) else "") or proc.stderr or proc.stdout
         raise LLMError(f"{name} failed (exit code {proc.returncode}): {detail.strip()[:500]}")
     u = reply.get("usage") or {}
-    tokens_in = sum(u.get(k, 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
-    return reply["result"], {"input_tokens": tokens_in, "output_tokens": u.get("output_tokens", 0)}
+    if not isinstance(u, dict):
+        u = {}
+    tokens_in = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    return reply["result"], {"input_tokens": tokens_in, "output_tokens": int(u.get("output_tokens") or 0)}
 
 
 def _codex(text: str, model: str, system: str, s: Settings) -> tuple[str, dict[str, int]]:
@@ -127,7 +129,7 @@ def _codex(text: str, model: str, system: str, s: Settings) -> tuple[str, dict[s
             continue
         if isinstance(event, dict) and event.get("type") == "turn.completed":
             usage = event.get("usage") or {}
-    return reply, {"input_tokens": usage.get("input_tokens", 0), "output_tokens": usage.get("output_tokens", 0)}
+    return reply, {"input_tokens": int(usage.get("input_tokens") or 0), "output_tokens": int(usage.get("output_tokens") or 0)}
 
 
 def _gemini(text: str, model: str, system: str, s: Settings) -> tuple[str, dict[str, int]]:
@@ -153,8 +155,12 @@ def _gemini(text: str, model: str, system: str, s: Settings) -> tuple[str, dict[
     if not answer:
         raise LLMError(f"Gemini returned no text: {resp.text.strip()[:500]}")
     u = reply.get("usageMetadata") or {}
-    return answer, {"input_tokens": u.get("promptTokenCount", 0),
-                    "output_tokens": u.get("candidatesTokenCount", 0) + u.get("thoughtsTokenCount", 0)}
+    if not isinstance(u, dict):
+        u = {}
+    return answer, {
+        "input_tokens": int(u.get("promptTokenCount") or 0),
+        "output_tokens": int(u.get("candidatesTokenCount") or 0) + int(u.get("thoughtsTokenCount") or 0),
+    }
 
 
 def complete(

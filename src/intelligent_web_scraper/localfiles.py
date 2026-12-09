@@ -215,10 +215,14 @@ def _split_long(text: str, max_chars: int) -> list[str]:
         return [text] if text else []
     out, buf = [], ""
     for line in text.splitlines():
-        if buf and len(buf) + len(line) + 1 > max_chars:
-            out.append(buf)
-            buf = ""
-        buf = f"{buf}\n{line}" if buf else line
+        pieces = [line] if len(line) <= max_chars else [
+            line[i:i + max_chars] for i in range(0, len(line), max_chars)
+        ]
+        for piece in pieces:
+            if buf and len(buf) + len(piece) + 1 > max_chars:
+                out.append(buf)
+                buf = ""
+            buf = f"{buf}\n{piece}" if buf else piece
     if buf:
         out.append(buf)
     return out

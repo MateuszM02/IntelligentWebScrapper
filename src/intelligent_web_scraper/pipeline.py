@@ -52,12 +52,17 @@ class Pipeline:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.db = db
-        self.settings = settings or get_settings()
+        self._explicit_settings = settings
         self._factory = fetcher_factory
         self._generate = schema_generator or (
             lambda url, html, feedback: llm.generate_schema(url, html, feedback, self.settings)
         )
         self._sleep = sleep
+
+    @property
+    def settings(self) -> Settings:
+        """Read fresh settings when none were pinned explicitly (so live Settings UI edits apply immediately)."""
+        return self._explicit_settings if self._explicit_settings is not None else get_settings()
 
     def _match_fields(self, names: list[str], columns: list[str], log: Callable[[str], None]) -> dict[str, list[str]]:
         """Smart field matching; without the AI the names are used exactly as typed."""

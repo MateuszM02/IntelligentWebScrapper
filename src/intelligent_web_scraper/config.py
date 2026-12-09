@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from platformdirs import user_data_dir
 
@@ -58,17 +60,41 @@ def _settings_file() -> Path:
     return data_dir() / "settings.json"
 
 
+def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}_", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(payload)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def load_stored_settings() -> dict[str, Any]:
+    """Read raw user-saved settings from settings.json (or {} when missing/corrupt)."""
+    try:
+        data = json.loads(_settings_file().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def stored_provider() -> str:
     """The AI chosen when installing (`intelligent-web-scraper provider`), or "" when none was."""
-    try:
-        name = json.loads(_settings_file().read_text(encoding="utf-8")).get("provider", "")
-    except (OSError, ValueError, AttributeError):
-        return ""
-    return name if name in PROVIDERS else ""
+    name = load_stored_settings().get("provider", "")
+    return name if isinstance(name, str) and name in PROVIDERS else ""
 
 
 def store_provider(name: str) -> None:
-    _settings_file().write_text(json.dumps({"provider": name}), encoding="utf-8")
+    data = load_stored_settings()
+    data["provider"] = name
+    _atomic_write_json(_settings_file(), data)
 
 
 def _key_file() -> Path:
@@ -112,16 +138,37 @@ class Settings:
     sample_chars: int = 60_000
 
 
+def _parse_int(raw: Any, default: int, minimum: int = 1) -> int:
+    try:
+        val = int(raw)
+        return val if val >= minimum else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_float(raw: Any, default: float, minimum: float = 0.0) -> float:
+    try:
+        val = float(raw)
+        return val if val >= minimum else default
+    except (TypeError, ValueError):
+        return default
+
+
 def get_settings() -> Settings:
-    """Read settings from the environment at call time (so tests can override them)."""
+    """Read settings: explicit environment variables override saved settings.json, which overrides defaults."""
     env = os.environ.get
+    saved = load_stored_settings()
+    provider_raw = env("INTELLIGENT_WEB_SCRAPER_PROVIDER") or saved.get("provider") or ""
+    provider = provider_raw if isinstance(provider_raw, str) and provider_raw in PROVIDERS else ""
     return Settings(
-        provider=env("INTELLIGENT_WEB_SCRAPER_PROVIDER") or stored_provider(),
-        model=env("INTELLIGENT_WEB_SCRAPER_MODEL", "strong"),
-        claude_bin=env("INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN", "claude"),
-        codex_bin=env("INTELLIGENT_WEB_SCRAPER_CODEX_BIN", "codex"),
-        llm_timeout_s=int(env("INTELLIGENT_WEB_SCRAPER_LLM_TIMEOUT", "300")),
-        delay_s=float(env("INTELLIGENT_WEB_SCRAPER_DELAY", "1.5")),
-        scroll_pause_ms=int(env("INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS", "1200")),
-        user_agent=env("INTELLIGENT_WEB_SCRAPER_UA", DEFAULT_UA),
+        provider=provider,
+        model=(env("INTELLIGENT_WEB_SCRAPER_MODEL") or saved.get("model") or "strong").strip() or "strong",
+        claude_bin=(env("INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN") or saved.get("claude_bin") or "claude").strip() or "claude",
+        codex_bin=(env("INTELLIGENT_WEB_SCRAPER_CODEX_BIN") or saved.get("codex_bin") or "codex").strip() or "codex",
+        llm_timeout_s=_parse_int(env("INTELLIGENT_WEB_SCRAPER_LLM_TIMEOUT") or saved.get("llm_timeout_s"), 300, minimum=1),
+        delay_s=_parse_float(env("INTELLIGENT_WEB_SCRAPER_DELAY") or saved.get("delay_s"), 1.5, minimum=0.0),
+        http_timeout_s=_parse_float(env("INTELLIGENT_WEB_SCRAPER_HTTP_TIMEOUT") or saved.get("http_timeout_s"), 30.0, minimum=1.0),
+        scroll_pause_ms=_parse_int(env("INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS") or saved.get("scroll_pause_ms"), 1200, minimum=0),
+        user_agent=(env("INTELLIGENT_WEB_SCRAPER_UA") or saved.get("user_agent") or DEFAULT_UA).strip() or DEFAULT_UA,
+        sample_chars=_parse_int(env("INTELLIGENT_WEB_SCRAPER_SAMPLE_CHARS") or saved.get("sample_chars"), 60_000, minimum=1000),
     )
