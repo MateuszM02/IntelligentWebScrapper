@@ -130,3 +130,33 @@ def test_presets_api_crud(db, monkeypatch, tmp_path):
         assert c.delete("/api/presets/Polish%20Jobs").status_code == 200
         assert c.get("/api/presets").json() == {}
         assert c.delete("/api/presets/Nope").status_code == 404
+
+
+def test_htmltrim_strips_base64_data_uris_media_tags_and_empty_attrs():
+    from intelligent_web_scraper.htmltrim import trim_html  # noqa: PLC0415
+
+    raw = (
+        '<div class="   " id="">'
+        '<canvas>ignored</canvas><video src="x.mp4">v</video>'
+        '<img src="data:image/png;base64,' + ("A" * 500) + '" class="logo">'
+        '<a href="javascript:void(0)">noop</a>'
+        '<a href="/job/1" class="job-link">Python Dev</a>'
+        '</div>'
+    )
+    trimmed = trim_html(raw)
+    assert "data:image/png" not in trimmed
+    assert "javascript:" not in trimmed
+    assert "<canvas" not in trimmed and "<video" not in trimmed
+    assert 'class=""' not in trimmed and 'id=""' not in trimmed
+    assert 'href="/job/1"' in trimmed and "Python Dev" in trimmed
+
+
+def test_per_job_llm_usage_is_tracked_in_db(db, site, fake_claude):
+    # First run generates schema -> 1 AI call with tokens recorded
+    job1, _ = run(db, f"{site}/jobs", max_pages=1)
+    assert job1["usage"]["calls"] == 1
+    assert job1["usage"]["input_tokens"] > 0
+
+    # Second run uses cached schema + deterministic column match -> 0 AI calls, 0 tokens!
+    job2, _ = run(db, f"{site}/jobs", max_pages=1, fields=["Title", "Salary", "url"])
+    assert job2["usage"] == {"calls": 0, "input_tokens": 0, "output_tokens": 0}

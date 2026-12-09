@@ -148,6 +148,10 @@
       </div>
     </div>
     <div id="settings-status" class="hint" style="margin-top:10px;"></div>
+    <details style="margin-top:14px;">
+      <summary>Cached site schemas (reuse avoids LLM calls)</summary>
+      <div id="schemas-list" style="margin-top:8px;"></div>
+    </details>
   </div>
 
   <div class="card">
@@ -202,6 +206,7 @@
     <div class="toolbar">
       <strong id="count"></strong>
       <span id="method" class="pill"></span>
+      <span id="usage-pill" class="pill" hidden></span>
       <input id="filter" class="grow" type="text" placeholder="Filter rows…">
       <button class="secondary" data-fmt="csv">CSV</button>
       <button class="secondary" data-fmt="xlsx">Excel</button>
@@ -306,6 +311,16 @@ function showJob(job) {
   rows.forEach(r => Object.keys(r).forEach(k => { if (!cols.includes(k)) cols.push(k); }));
   $('results').hidden = rows.length === 0;
   $('method').textContent = job.method ? 'via ' + job.method : '';
+  const u = job.usage || {};
+  const uPill = $('usage-pill');
+  if (typeof u.calls === 'number') {
+    uPill.hidden = false;
+    const tot = (u.input_tokens || 0) + (u.output_tokens || 0);
+    uPill.className = 'pill ' + (u.calls === 0 ? 'ok' : '');
+    uPill.textContent = u.calls === 0 ? '0 AI calls (free)' : `${u.calls} AI call(s) · ${tot} tokens`;
+  } else {
+    uPill.hidden = true;
+  }
   if (rows.length) renderTable();
   if (job.status === 'error') setStatus('Failed: ' + job.error, 'err');
   else if (job.status === 'done') setStatus('Done: ' + job.item_count + ' items.', 'ok');
@@ -429,7 +444,9 @@ async function loadJobs() {
     const jobs = await api('/api/jobs');
     if (!jobs.length) { box.textContent = 'Nothing yet.'; return; }
     jobs.forEach(j => {
-      const label = `${j.status === 'done' ? '✓' : j.status === 'error' ? '✗' : '…'} ${j.url}  ·  ${j.item_count} items`;
+      const u = j.usage || {};
+      const aiTag = typeof u.calls === 'number' ? (u.calls === 0 ? ' · 0 AI' : ` · ${u.calls} AI (${(u.input_tokens||0)+(u.output_tokens||0)} tok)`) : '';
+      const label = `${j.status === 'done' ? '✓' : j.status === 'error' ? '✗' : '…'} ${j.url}  ·  ${j.item_count} items${aiTag}`;
       const b = el('button', { className: 'secondary', type: 'button' }, label);
       b.onclick = () => watch(j.id);
       box.append(b);
@@ -502,12 +519,33 @@ async function saveSettings() {
   }
 }
 
+async function loadSchemas() {
+  const box = $('schemas-list');
+  if (!box) return;
+  box.replaceChildren();
+  try {
+    const schemas = await api('/api/schemas');
+    if (!schemas.length) { box.append(el('span', { className: 'hint' }, 'No cached schemas yet.')); return; }
+    schemas.forEach(s => {
+      const row = el('div', { className: 'row', style: 'align-items:center; margin-bottom:6px;' });
+      row.append(el('span', { className: 'pill' }, s.key));
+      const del = el('button', { type: 'button', className: 'secondary', style: 'padding:4px 10px; font-size:12px;' }, 'Forget');
+      del.onclick = async () => {
+        await api('/api/schemas?key=' + encodeURIComponent(s.key), { method: 'DELETE' });
+        await loadSchemas();
+      };
+      row.append(del);
+      box.append(row);
+    });
+  } catch (_) {}
+}
+
 $('toggle-settings').addEventListener('click', () => {
   const card = $('settings-card');
   card.hidden = !card.hidden;
-  if (!card.hidden) loadSettings();
+  if (!card.hidden) { loadSettings(); loadSchemas(); }
 });
-$('settings-reload').addEventListener('click', loadSettings);
+$('settings-reload').addEventListener('click', () => { loadSettings(); loadSchemas(); });
 $('settings-save').addEventListener('click', saveSettings);
 
 let presetsCache = {};

@@ -50,6 +50,9 @@ class Database:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(SCHEMA_SQL)
+            cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(jobs)").fetchall()}
+            if "usage_json" not in cols:
+                self._conn.execute("ALTER TABLE jobs ADD COLUMN usage_json TEXT NOT NULL DEFAULT '{}'")
             self._conn.commit()
 
     @contextmanager
@@ -118,7 +121,7 @@ class Database:
         return job_id
 
     def update_job(self, job_id: str, **fields: Any) -> None:
-        allowed = {"status", "method", "error", "finished_at"}
+        allowed = {"status", "method", "error", "finished_at", "usage_json"}
         sets = {k: v for k, v in fields.items() if k in allowed}
         if not sets:
             return
@@ -146,18 +149,26 @@ class Database:
         job = dict(row)
         job["options"] = json.loads(job.pop("options_json"))
         job["log"] = json.loads(job.pop("log_json"))
+        raw_usage = job.pop("usage_json", "{}")
+        job["usage"] = json.loads(raw_usage) if raw_usage else {}
         job["item_count"] = count
         return job
 
     def list_jobs(self, limit: int = 30) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT j.id, j.url, j.status, j.method, j.created_at, j.finished_at, "
+                "SELECT j.id, j.url, j.status, j.method, j.created_at, j.finished_at, j.usage_json, "
                 "(SELECT COUNT(*) FROM items i WHERE i.job_id = j.id) AS item_count "
                 "FROM jobs j ORDER BY j.created_at DESC LIMIT ?",
                 (limit,),
             ).fetchall()
-        return [dict(r) for r in rows]
+        out = []
+        for r in rows:
+            item = dict(r)
+            raw_usage = item.pop("usage_json", "{}")
+            item["usage"] = json.loads(raw_usage) if raw_usage else {}
+            out.append(item)
+        return out
 
     def fail_stale_jobs(self) -> None:
         """Jobs left 'running' by a crashed process can never finish; mark them."""

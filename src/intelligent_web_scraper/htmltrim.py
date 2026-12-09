@@ -14,7 +14,10 @@ KEEP_ATTRS = {
     "id", "class", "href", "src", "itemprop", "itemtype", "itemscope", "datetime",
     "content", "data-testid", "data-test", "data-qa", "data-id", "role", "rel", "aria-label",
 }
-DROP_TAGS = {"script", "style", "svg", "noscript", "iframe", "link", "meta", "template", "path", "head"}
+DROP_TAGS = {
+    "script", "style", "svg", "noscript", "iframe", "link", "meta", "template", "path", "head",
+    "canvas", "audio", "video", "source", "track",
+}
 MAX_TEXT = 160
 KEEP_REPEATS = 3
 REPEAT_THRESHOLD = 5
@@ -71,11 +74,20 @@ def trim_html(raw_html: str, max_chars: int = 60_000) -> str:
         for attr in list(el.attrib):
             if attr not in KEEP_ATTRS:
                 del el.attrib[attr]
-            elif attr == "href" or attr == "src":
-                value = el.attrib[attr]
-                el.attrib[attr] = value if len(value) <= 120 else value[:120] + "…"
+            elif attr in ("href", "src"):
+                value = el.attrib[attr].strip()
+                if not value or value.lower().startswith(("data:", "javascript:")):
+                    del el.attrib[attr]
+                else:
+                    el.attrib[attr] = value if len(value) <= 120 else value[:120] + "…"
             elif attr == "class":
-                el.attrib[attr] = " ".join(el.attrib[attr].split()[:6])
+                compact_cls = " ".join(el.attrib[attr].split()[:6])
+                if compact_cls:
+                    el.attrib[attr] = compact_cls
+                else:
+                    del el.attrib[attr]
+            elif not el.attrib[attr].strip():
+                del el.attrib[attr]
         el.text = _clip(el.text)
         el.tail = _clip(el.tail)
 

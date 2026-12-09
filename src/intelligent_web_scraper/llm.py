@@ -11,8 +11,10 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import httpx
 
@@ -163,6 +165,21 @@ def _gemini(text: str, model: str, system: str, s: Settings) -> tuple[str, dict[
     }
 
 
+_USAGE_TLS = threading.local()
+
+
+@contextmanager
+def track_usage() -> Iterator[dict[str, int]]:
+    """Collect total {calls, input_tokens, output_tokens} for all LLM calls on the current thread."""
+    bucket = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
+    prev = getattr(_USAGE_TLS, "bucket", None)
+    _USAGE_TLS.bucket = bucket
+    try:
+        yield bucket
+    finally:
+        _USAGE_TLS.bucket = prev
+
+
 def complete(
     text: str, model: str | None = None, system: str = SYSTEM, settings: Settings | None = None,
 ) -> tuple[str, dict[str, int], str]:
@@ -174,6 +191,11 @@ def complete(
     model = resolve_model(model or s.model, s.provider)
     call = {"claude": _claude, "chatgpt": _codex, "gemini": _gemini}[s.provider]
     reply, usage = call(text, model, system, s)
+    bucket = getattr(_USAGE_TLS, "bucket", None)
+    if bucket is not None:
+        bucket["calls"] += 1
+        bucket["input_tokens"] += int(usage.get("input_tokens") or 0)
+        bucket["output_tokens"] += int(usage.get("output_tokens") or 0)
     return reply, usage, model
 
 

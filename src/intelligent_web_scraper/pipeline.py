@@ -6,6 +6,7 @@ Rows always come out of extract.Extractor (structured data -> cached schema -> t
 """
 from __future__ import annotations
 
+import json
 import re
 import time
 from pathlib import Path
@@ -82,26 +83,31 @@ class Pipeline:
         self.db.update_job(job_id, status="running")
         fetchers: dict[str, Fetcher] = {}
         try:
-            shared_mapping: dict[str, list[str]] = {}
-            matcher = (lambda names, cols: self._match_fields(names, cols, log)) if options.field_match == "llm" else None
-            collector = Collector(
-                self.db, job_id, options,
-                matcher, log, shared_mapping=shared_mapping,
+            with llm.track_usage() as usage:
+                shared_mapping: dict[str, list[str]] = {}
+                matcher = (lambda names, cols: self._match_fields(names, cols, log)) if options.field_match == "llm" else None
+                collector = Collector(
+                    self.db, job_id, options,
+                    matcher, log, shared_mapping=shared_mapping,
+                )
+                extractor = Extractor(self.db, self._generate, log)
+                source = resolve_source(options.url)
+                if source.kind == "web":
+                    method = WebCrawl(
+                        source.location, options, self.settings, collector, extractor,
+                        fetchers, self._factory, self._sleep, log,
+                        match_fields=matcher, field_cache=shared_mapping,
+                    ).run()
+                else:
+                    method = self._scrape_local(options, source, log, collector, extractor, matcher, shared_mapping)
+                if collector.missing_mandatory:
+                    log(f"Warning: mandatory column(s) not found on page: {', '.join(collector.missing_mandatory)}.")
+            self.db.update_job(
+                job_id, status="done", method=method, finished_at=time.time(),
+                usage_json=json.dumps(usage),
             )
-            extractor = Extractor(self.db, self._generate, log)
-            source = resolve_source(options.url)
-            if source.kind == "web":
-                method = WebCrawl(
-                    source.location, options, self.settings, collector, extractor,
-                    fetchers, self._factory, self._sleep, log,
-                    match_fields=matcher, field_cache=shared_mapping,
-                ).run()
-            else:
-                method = self._scrape_local(options, source, log, collector, extractor, matcher, shared_mapping)
-            if collector.missing_mandatory:
-                log(f"Warning: mandatory column(s) not found on page: {', '.join(collector.missing_mandatory)}.")
-            self.db.update_job(job_id, status="done", method=method, finished_at=time.time())
-            log(f"Done: {collector.total} items ({method}).")
+            ai_summary = f", {usage['calls']} AI call(s), {usage['input_tokens'] + usage['output_tokens']} tokens" if usage["calls"] else ", 0 AI calls"
+            log(f"Done: {collector.total} items ({method}{ai_summary}).")
         except (UserError, FetchError, llm.LLMError, SchemaError) as exc:
             log(f"Failed: {exc}")
             self.db.update_job(job_id, status="error", error=str(exc), finished_at=time.time())
