@@ -250,7 +250,13 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
             raise HTTPException(status_code=400, detail="; ".join(errors))
         return {"ok": True, "presets": config.load_presets()}
 
-    @app.delete("/api/presets/{name}")
+    @app.delete("/api/presets")
+    def delete_preset_query_api(name: str) -> dict[str, Any]:
+        if not config.delete_preset(name):
+            raise HTTPException(status_code=404, detail="Unknown preset")
+        return {"ok": True, "presets": config.load_presets()}
+
+    @app.delete("/api/presets/{name:path}")
     def delete_preset_api(name: str) -> dict[str, Any]:
         if not config.delete_preset(name):
             raise HTTPException(status_code=404, detail="Unknown preset")

@@ -160,3 +160,105 @@ def test_per_job_llm_usage_is_tracked_in_db(db, site, fake_claude):
     # Second run uses cached schema + deterministic column match -> 0 AI calls, 0 tokens!
     job2, _ = run(db, f"{site}/jobs", max_pages=1, fields=["Title", "Salary", "url"])
     assert job2["usage"] == {"calls": 0, "input_tokens": 0, "output_tokens": 0}
+
+
+def test_verifier_bug1_regenerated_synonym_column_not_dropped_by_stale_field_cache(db):
+    html = """
+    <div class="card"><h2 class="t">Dev A</h2><span class="p">10k</span><span class="d">2026-01-01</span></div>
+    <div class="card"><h2 class="t">Dev B</h2><span class="p">12k</span><span class="d">2026-01-02</span></div>
+    """
+    db.save_schema("example.test", {
+        "item_selector": ".card",
+        "fields": [
+            {"name": "title", "selector": ".t", "type": "text", "multiple": False},
+            {"name": "salary", "selector": ".p", "type": "text", "multiple": False},
+        ],
+        "next_page": None,
+    })
+
+    def fake_gen(url, page_html, feedback, required_fields=None, forbidden_fields=None):
+        # Regenerated schema names the new field "posted_at" (synonym of requested "posting_date")
+        return {
+            "item_selector": ".card",
+            "fields": [
+                {"name": "title", "selector": ".t", "type": "text", "multiple": False},
+                {"name": "posted_at", "selector": ".d", "type": "text", "multiple": False},
+            ],
+            "next_page": None,
+        }
+
+    def fake_match(names, cols):
+        return {n: (["posted_at"] if n == "posting_date" and "posted_at" in cols else []) for n in names}
+
+    shared_mapping: dict[str, list[str]] = {}
+    opts = ScrapeOptions(url="https://example.test/jobs", max_records=10, fields=["title", "posting_date"])
+    job_id = db.create_job(opts.url, opts.to_json())
+    collector = Collector(db, job_id, opts, fake_match, shared_mapping=shared_mapping)
+    extractor = Extractor(db, fake_gen, lambda _: None)
+    res = extractor.extract(
+        "example.test",
+        Page(url=opts.url, html=html, status=200, tier="http"),
+        required_fields=opts.fields,
+        match_fields=fake_match,
+        field_cache=shared_mapping,
+    )
+    assert res is not None and res.method == "schema-new"
+    collector.add(res.rows, base_url=opts.url)
+    stored = db.get_items(job_id)
+    assert stored == [
+        {"title": "Dev A", "posted_at": "2026-01-01"},
+        {"title": "Dev B", "posted_at": "2026-01-02"},
+    ]
+    assert collector.missing_mandatory == []
+
+
+def test_verifier_bug2_offline_ai_preserves_working_cached_schema(db, site, fake_claude):
+    # Seed cached schema while AI is online
+    run(db, f"{site}/jobs", max_pages=1)
+    # Now AI goes offline; requesting an alias in `fields` must NOT discard the working cached schema
+    fake_claude.set_mode("fail")
+    job, items = run(db, f"{site}/jobs", max_pages=1, fields=["title", "job"])
+    assert job["status"] == "done" and job["method"] == "schema"
+    assert len(items) == 4 and all(list(i) == ["title"] for i in items)
+
+
+def test_verifier_bug3_presets_validate_numeric_limits_and_support_slashes_in_names(db, monkeypatch, tmp_path):
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_HOME", str(tmp_path))
+    app = server.create_app(db=db, pipeline=Pipeline(db, get_settings()))
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        assert c.post("/api/presets", json={"name": "Bad", "max_records": "abc"}).status_code == 400
+        assert c.post("/api/presets", json={"name": "Bad2", "max_records": 0}).status_code == 400
+        assert c.post("/api/presets", json={"name": "Bad3", "max_records": True}).status_code == 400
+        assert c.post("/api/presets", json={"name": "Bad4", "max_pages": "ten"}).status_code == 400
+
+        # Preset name containing "/" can be created and deleted cleanly via query param AND path
+        assert c.post("/api/presets", json={"name": "Jobs / Warsaw", "max_records": 50}).status_code == 200
+        assert c.delete("/api/presets", params={"name": "Jobs / Warsaw"}).status_code == 200
+        assert c.get("/api/presets").json() == {}
+
+        assert c.post("/api/presets", json={"name": "A/B", "max_records": 50}).status_code == 200
+        assert c.delete("/api/presets/A/B").status_code == 200
+        assert c.get("/api/presets").json() == {}
+
+
+def test_verifier_low1_forbidden_wins_over_mandatory_in_extractor_hints(db):
+    html = """
+    <div class="card"><h2 class="t">Dev A</h2><span class="p">10k</span></div>
+    <div class="card"><h2 class="t">Dev B</h2><span class="p">12k</span></div>
+    """
+    db.save_schema("example.test", {
+        "item_selector": ".card",
+        "fields": [{"name": "title", "selector": ".t", "type": "text", "multiple": False}],
+        "next_page": None,
+    })
+    gen_calls = []
+    extractor = Extractor(db, lambda *a, **k: gen_calls.append((a, k)) or {}, lambda _: None)
+    # "secret" is in BOTH mandatory and forbidden -> forbidden wins, so cached schema is NOT regenerated!
+    res = extractor.extract(
+        "example.test",
+        Page(url="https://example.test/jobs", html=html, status=200, tier="http"),
+        required_fields=["title", "secret"],
+        forbidden_fields=["secret"],
+        match_fields=lambda names, cols: {n: [] for n in names},
+    )
+    assert res is not None and res.method == "schema" and gen_calls == []

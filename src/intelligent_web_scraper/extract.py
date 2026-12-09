@@ -10,9 +10,10 @@ from dataclasses import dataclass
 import inspect
 from typing import Any, Callable
 
-from .collect import FieldMatcher, match_columns_deterministically
+from .collect import FieldMatcher, match_columns_deterministically, normalize_column_name
 from .db import Database
 from .fetch import Page
+from .llm import LLMError
 from .schema import SchemaError, apply_schema, quality
 from .structured import extract_structured
 
@@ -65,29 +66,33 @@ class Extractor:
         rows: list[dict[str, Any]],
         required_fields: list[str] | None,
         match_fields: FieldMatcher | None,
-        field_cache: dict[str, list[str]] | None,
-    ) -> list[str]:
-        """Return mandatory column names not covered by `rows` (deterministic first, LLM fallback only when needed)."""
+    ) -> tuple[list[str], dict[str, list[str]]]:
+        """Return (missing_mandatory_names, resolved_mapping) for `rows`.
+
+        Deterministic exact/normalized match runs first (0 LLM calls). LLM checks only unmatched names.
+        If `match_fields` returns an empty dict `{}` (AI offline/failed), treat it as inconclusive and
+        return no missing columns so a working cached schema is preserved instead of crashing the job.
+        """
         if not required_fields or not rows:
-            return []
+            return [], {}
         available = sorted({k for r in rows for k in r})
         det_matched, unmatched = match_columns_deterministically(required_fields, available)
-        if field_cache is not None:
-            for name, cols in det_matched.items():
-                field_cache[name] = list(dict.fromkeys([*field_cache.get(name, []), *cols]))
+        resolved = {name: list(cols) for name, cols in det_matched.items()}
         if not unmatched:
-            return []
+            return [], resolved
         if match_fields is None:
-            return unmatched
+            return unmatched, resolved
         llm_matched = match_fields(unmatched, available)
-        if field_cache is not None:
-            for name in unmatched:
-                cols = llm_matched.get(name, [])
-                field_cache[name] = list(dict.fromkeys([*field_cache.get(name, []), *cols]))
-        if llm_matched:
-            found = ", ".join(f"{n} -> {'/'.join(cols) or '(none)'}" for n, cols in llm_matched.items())
-            self.log(f"Checked mandatory columns with the AI: {found}.")
-        return [name for name in unmatched if not llm_matched.get(name)]
+        if not llm_matched:
+            # AI call failed/offline (returned {}); keep working cached schema and let Collector fall back cleanly
+            return [], resolved
+        for name in unmatched:
+            cols = llm_matched.get(name, [])
+            resolved[name] = list(dict.fromkeys([*resolved.get(name, []), *cols]))
+        found = ", ".join(f"{n} -> {'/'.join(cols) or '(none)'}" for n, cols in llm_matched.items())
+        self.log(f"Checked mandatory columns with the AI: {found}.")
+        missing = [name for name in unmatched if not llm_matched.get(name)]
+        return missing, resolved
 
     def extract(
         self,
@@ -107,15 +112,31 @@ class Extractor:
             if rows:
                 return Extraction(rows=rows, method=source)
 
+        # Forbidden columns strictly take precedence over mandatory columns (prevents contradictory prompts)
+        effective_required = required_fields
+        if required_fields and forbidden_fields:
+            forb_norm = {normalize_column_name(f) for f in forbidden_fields if normalize_column_name(f)}
+            effective_required = [
+                f for f in required_fields
+                if f not in forbidden_fields and normalize_column_name(f) not in forb_norm
+            ] or None
+
         cached = None if regenerate else self.db.get_schema(key)
+        cached_fallback: Extraction | None = None
         if cached:
             rows = apply_schema(page.html, cached, page.url)
             q = quality(rows, cached)
             if q["ok"]:
-                missing = self._missing_mandatory_columns(rows, required_fields, match_fields, field_cache)
+                missing, resolved = self._missing_mandatory_columns(rows, effective_required, match_fields)
                 if not missing or not can_generate:
+                    if field_cache is not None:
+                        for name, cols in resolved.items():
+                            field_cache[name] = list(dict.fromkeys([*field_cache.get(name, []), *cols]))
                     self.log(f"Using cached schema for {key}.")
                     return Extraction(rows=rows, method="schema", schema=cached)
+                cached_fallback = Extraction(rows=rows, method="schema", schema=cached)
+                if field_cache is not None:
+                    field_cache.clear()  # never leak stale [] entries from discarded schema into Collector
                 self.log(
                     f"Cached schema for {key} is missing mandatory column(s) ({', '.join(missing)}); "
                     "asking the AI for an updated schema."
@@ -130,10 +151,15 @@ class Extractor:
         for attempt in (1, 2):
             self.log(f"Asking the AI for a schema (attempt {attempt})…")
             try:
-                schema = self._call_generate(page.url, page.html, feedback, required_fields, forbidden_fields)
+                schema = self._call_generate(page.url, page.html, feedback, effective_required, forbidden_fields)
             except SchemaError as exc:
                 feedback = f"the schema was invalid: {exc}"
                 continue
+            except LLMError as exc:
+                if cached_fallback is not None:
+                    self.log(f"Schema regeneration failed ({exc}); keeping cached schema for {key}.")
+                    return cached_fallback
+                raise
             rows = apply_schema(page.html, schema, page.url)
             q = quality(rows, schema)
             if q["ok"]:
@@ -143,6 +169,9 @@ class Extractor:
                 f"fill rate {q['fill_rate']} ({q['filled_fields']} fields had any value)"
             )
             self.log(f"Schema attempt {attempt} was weak: {feedback}")
+        if cached_fallback is not None:
+            self.log(f"Updated schema attempts were weak; keeping cached schema for {key}.")
+            return cached_fallback
         return None
 
     def remember(self, key: str, extraction: Extraction) -> None:

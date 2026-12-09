@@ -265,11 +265,22 @@ def save_preset(name: str, preset: dict[str, Any]) -> list[str]:
     field_match = preset.get("field_match", "llm")
     if field_match not in ("llm", "exact"):
         return ["field_match must be 'llm' or 'exact'"]
+
+    raw_records = preset.get("max_records", 100)
+    if raw_records is None:
+        raw_records = 100
+    if isinstance(raw_records, bool) or not isinstance(raw_records, int) or not (1 <= raw_records <= 10_000):
+        return ["max_records must be an integer between 1 and 10000"]
+
+    raw_pages = preset.get("max_pages")
+    if raw_pages is not None and (isinstance(raw_pages, bool) or not isinstance(raw_pages, int) or not (1 <= raw_pages <= 1000)):
+        return ["max_pages must be an integer between 1 and 1000"]
+
     presets = load_presets()
     presets[clean_name] = {
         "url": str(preset.get("url") or "").strip(),
-        "max_records": int(preset.get("max_records") or 100),
-        "max_pages": int(preset["max_pages"]) if preset.get("max_pages") else None,
+        "max_records": raw_records,
+        "max_pages": raw_pages,
         "fields": [f.strip() for f in fields if f.strip()],
         "exclude": [f.strip() for f in exclude if f.strip()],
         "field_match": field_match,

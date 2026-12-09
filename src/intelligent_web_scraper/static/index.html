@@ -617,7 +617,7 @@ $('preset-delete').addEventListener('click', async () => {
   const name = $('preset-select').value;
   if (!name) return;
   try {
-    await api('/api/presets/' + encodeURIComponent(name), { method: 'DELETE' });
+    await api('/api/presets?name=' + encodeURIComponent(name), { method: 'DELETE' });
     await loadPresets();
     setStatus(`Deleted preset "${name}".`, 'ok');
   } catch (e) { setStatus(e.message, 'err'); }
