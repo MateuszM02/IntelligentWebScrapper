@@ -83,7 +83,7 @@ cli_logged_in() {
 
 # Asks which AI to use (unless INTELLIGENT_WEB_SCRAPER_PROVIDER says it, or an earlier install chose one).
 choose_provider() {
-  if [ ! -t 0 ] && (: </dev/tty) 2>/dev/null; then intelligent-web-scraper provider --setup </dev/tty || true
+  if [ ! -t 0 ] && [ "${INTELLIGENT_WEB_SCRAPER_NO_EXTRAS:-0}" != "1" ] && (: </dev/tty) 2>/dev/null; then intelligent-web-scraper provider --setup </dev/tty || true
   else intelligent-web-scraper provider --setup || true; fi
 }
 
