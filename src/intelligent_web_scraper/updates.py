@@ -229,7 +229,7 @@ def run_platform_installer(folder: Path, skip_browser: bool = True) -> tuple[boo
         if not script.is_file():
             return False, f"Installer not found at {script}"
         cmd = ["sh", str(script)]
-    proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     out = (proc.stdout or "") + (proc.stderr or "")
     return proc.returncode == 0, out.strip()
 
