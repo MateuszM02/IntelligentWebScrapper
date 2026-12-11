@@ -143,10 +143,64 @@ install_intelligent_web_scraper() {
   fi
 }
 
+install_completions() {
+  comp_src="$1/src/intelligent_web_scraper/completions"
+  [ -d "$comp_src" ] || return 0
+  zsh_dir="$HOME/.local/share/zsh/site-functions"
+  bash_dir="$HOME/.local/share/bash-completion/completions"
+  mkdir -p "$zsh_dir" "$bash_dir"
+  [ -f "$comp_src/_intelligent-web-scraper" ] && cp "$comp_src/_intelligent-web-scraper" "$zsh_dir/_intelligent-web-scraper"
+  [ -f "$comp_src/intelligent-web-scraper.bash" ] && cp "$comp_src/intelligent-web-scraper.bash" "$bash_dir/intelligent-web-scraper"
+
+  if [ "$(uname -s)" = "Darwin" ] || [ -f "$HOME/.zshrc" ]; then
+    touch "$HOME/.zshrc"
+    if grep -Fq "# >>> intelligent-web-scraper completion >>>" "$HOME/.zshrc" 2>/dev/null; then
+      awk '/^# >>> intelligent-web-scraper completion >>>$/{skip=1;next}/^# <<< intelligent-web-scraper completion <<<$/{skip=0;next}!skip' "$HOME/.zshrc" > "$HOME/.zshrc.iws.tmp" && mv "$HOME/.zshrc.iws.tmp" "$HOME/.zshrc"
+    fi
+    cat >> "$HOME/.zshrc" <<'EOF'
+
+# >>> intelligent-web-scraper completion >>>
+fpath=("$HOME/.local/share/zsh/site-functions" $fpath)
+if (( $+functions[compdef] )); then
+  autoload -Uz _intelligent-web-scraper && compdef _intelligent-web-scraper intelligent-web-scraper intelligentWebScraper
+else
+  autoload -Uz compinit && compinit -i
+fi
+# <<< intelligent-web-scraper completion <<<
+EOF
+    rm -f "$HOME"/.zcompdump* 2>/dev/null || true
+  fi
+
+  if [ -f "$HOME/.bashrc" ]; then
+    if grep -Fq "# >>> intelligent-web-scraper completion >>>" "$HOME/.bashrc" 2>/dev/null; then
+      awk '/^# >>> intelligent-web-scraper completion >>>$/{skip=1;next}/^# <<< intelligent-web-scraper completion <<<$/{skip=0;next}!skip' "$HOME/.bashrc" > "$HOME/.bashrc.iws.tmp" && mv "$HOME/.bashrc.iws.tmp" "$HOME/.bashrc"
+    fi
+    cat >> "$HOME/.bashrc" <<'EOF'
+
+# >>> intelligent-web-scraper completion >>>
+[ -f "$HOME/.local/share/bash-completion/completions/intelligent-web-scraper" ] && . "$HOME/.local/share/bash-completion/completions/intelligent-web-scraper"
+# <<< intelligent-web-scraper completion <<<
+EOF
+  fi
+
+  if have pwsh || [ -d "$HOME/.config/powershell" ]; then
+    pwsh_dir="$HOME/.config/powershell"
+    pwsh_comp="$pwsh_dir/intelligent-web-scraper-completer.ps1"
+    pwsh_prof="$pwsh_dir/Microsoft.PowerShell_profile.ps1"
+    mkdir -p "$pwsh_dir"
+    [ -f "$comp_src/intelligent-web-scraper-completer.ps1" ] && cp "$comp_src/intelligent-web-scraper-completer.ps1" "$pwsh_comp"
+    if ! grep -Fq "intelligent-web-scraper-completer.ps1" "$pwsh_prof" 2>/dev/null; then
+      printf '\nif (Test-Path -LiteralPath "%s") { . "%s" }\n' "$pwsh_comp" "$pwsh_comp" >> "$pwsh_prof"
+    fi
+  fi
+}
+
 # Lets tests load the functions above without installing anything.
 if [ "${INTELLIGENT_WEB_SCRAPER_INSTALL_SOURCE_ONLY:-0}" = "1" ]; then return 0 2>/dev/null || exit 0; fi
 
 here="$(cd "$(dirname "$0")" && pwd)"
+prev_ver="$(installed_version || true)"
+new_ver="$(source_version "$here")"
 
 if ! have uv; then
   echo "Installing uv (Python package manager)..."
@@ -157,6 +211,32 @@ have uv || { echo "uv is not on PATH; open a new terminal and re-run." >&2; exit
 
 install_intelligent_web_scraper "$here" || { echo "uv tool install failed" >&2; exit 1; }
 uv tool update-shell >/dev/null 2>&1 || true
+install_completions "$here" || true
+
+app_py="$(uv tool dir 2>/dev/null)/intelligent-web-scraper/bin/python"
+if [ -x "$app_py" ]; then
+  "$app_py" - "$here" "$prev_ver" "$new_ver" <<'PY' 2>/dev/null || true
+import sys
+from pathlib import Path
+from intelligent_web_scraper import updates
+
+folder = Path(sys.argv[1])
+old_ver, new_ver = sys.argv[2], sys.argv[3]
+meta = updates.read_install_metadata()
+old_sha = meta.get("commit", "")
+updates.record_install_metadata(folder, new_ver)
+new_sha = updates.read_git_head_info(folder).get("commit", "")
+notes = updates.parse_release_notes(folder / "CHANGELOG.md", old_ver, new_ver)
+if not notes and old_ver == new_ver and old_sha and new_sha and old_sha != new_sha:
+    log = updates._git(folder, "log", "--format=%s (%h)", f"{old_sha}..HEAD")
+    if log:
+        notes = [ln.strip() for ln in log.splitlines() if ln.strip()]
+if notes:
+    print("What's new:")
+    for item in notes:
+        print(f"  - {item}")
+PY
+fi
 
 if [ "${INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER:-0}" != "1" ]; then
   intelligent-web-scraper setup || echo "Chromium download failed. Retry later with: intelligent-web-scraper setup" >&2

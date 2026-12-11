@@ -1,0 +1,206 @@
+#compdef intelligent-web-scraper intelligentWebScraper
+
+_intelligent_web_scraper() {
+  local -a commands config_actions config_keys schema_actions history_actions shells formats match_modes model_tiers providers flags
+
+  commands=(
+    'help:show all commands and usage'
+    'version:show version, git commit, and check for mismatched installs'
+    'update:update IntelligentWebScraper from git or GitHub release'
+    'serve:start the localhost web UI (default command)'
+    'scrape:scrape a URL, file, or folder from the terminal'
+    'links:print all links on a page as JSON'
+    'config:view, change, or reset settings overrides'
+    'schemas:list, inspect, or clear cached extraction schemas'
+    'history:list recent scrape jobs or inspect a job log'
+    'export:re-export items from a past scrape job'
+    'provider:choose AI provider (claude, chatgpt, or gemini)'
+    'setup:download Chromium for the browser tier'
+    'doctor:check AI provider, Chromium, and version status'
+    'ask:send one prompt on stdin and print JSON reply'
+    'completion:print zsh, bash, or pwsh completion script'
+  )
+
+  config_actions=(
+    'list:list effective settings and saved overrides'
+    'get:print one setting value'
+    'set:save a setting override in settings.json'
+    'reset:remove a saved override and restore default'
+  )
+
+  config_keys=(
+    'provider:AI provider (claude, chatgpt, gemini)'
+    'model:model tier (fast, strong) or explicit model name'
+    'claude_bin:Claude CLI binary name or path'
+    'codex_bin:Codex CLI binary name or path'
+    'llm_timeout_s:AI request timeout in seconds (5-3600)'
+    'delay_s:delay between page requests in seconds (0-60)'
+    'http_timeout_s:HTTP request timeout in seconds (1-300)'
+    'scroll_pause_ms:browser scroll pause in ms (0-30000)'
+    'user_agent:HTTP User-Agent string'
+    'sample_chars:max HTML characters sent to AI (1000-250000)'
+  )
+
+  schema_actions=(
+    'list:list cached site extraction schemas'
+    'inspect:print JSON schema for a key'
+    'clear:delete one schema key or --all cached schemas'
+  )
+
+  history_actions=(
+    'list:list recent scrape jobs'
+    'show:show details and logs for a job id'
+  )
+
+  shells=('zsh:Zsh completion script' 'bash:Bash completion script' 'pwsh:PowerShell completion script')
+  formats=('csv:Comma-separated values' 'json:JSON array' 'xlsx:Excel workbook')
+  match_modes=('llm:exact match first then AI fallback' 'exact:exact column names only, no LLM')
+  model_tiers=('fast:fast model tier' 'strong:strong model tier')
+  providers=('claude:Claude CLI subscription' 'chatgpt:Codex CLI subscription' 'gemini:Gemini API key')
+
+  local cur="${words[CURRENT]}"
+  local prev="${words[CURRENT-1]}"
+
+  if (( CURRENT == 2 )); then
+    if [[ "$cur" == -* ]]; then
+      flags=(
+        '-h:show help'
+        '--help:show help'
+        '--version:show program version'
+        '--port:localhost port to bind when starting UI'
+        '--no-browser:do not open browser automatically'
+      )
+      _describe -t flags 'flag' flags
+    else
+      _describe -t commands 'intelligent-web-scraper command' commands
+    fi
+    return
+  fi
+
+  local cmd="${words[2]}"
+  case "$cmd" in
+    serve)
+      flags=('--port:localhost port (default 8765)' '--no-browser:do not open browser tab')
+      _describe -t flags 'serve flag' flags
+      ;;
+    scrape)
+      case "$prev" in
+        --format) _describe -t formats 'output format' formats; return ;;
+        --field-match) _describe -t match_modes 'field matching mode' match_modes; return ;;
+        -o|--output) _files; return ;;
+      esac
+      if [[ "$cur" == -* ]]; then
+        flags=(
+          '-n:max records to collect (required)'
+          '--max-records:max records to collect (required)'
+          '--max-pages:optional page limit'
+          '--fields:mandatory columns (comma-separated)'
+          '--exclude:excluded columns (comma-separated)'
+          '--field-match:llm or exact'
+          '--format:csv, json, or xlsx'
+          '-o:output file path'
+          '--output:output file path'
+          '--browser:always use headless browser'
+          '--no-robots:ignore robots.txt'
+          '--regenerate:force fresh AI schema'
+        )
+        _describe -t flags 'scrape flag' flags
+      elif (( CURRENT == 3 )); then
+        _files
+      fi
+      ;;
+    links)
+      if [[ "$prev" == "-o" || "$prev" == "--output" ]]; then
+        _files; return
+      fi
+      if [[ "$cur" == -* ]]; then
+        flags=(
+          '-o:output JSON file path'
+          '--output:output JSON file path'
+          '--browser:always use headless browser'
+          '--no-robots:ignore robots.txt'
+        )
+        _describe -t flags 'links flag' flags
+      fi
+      ;;
+    update)
+      flags=(
+        '--dry-run:check for updates without changing files'
+        '--force:reinstall or reset local git changes to match upstream'
+      )
+      _describe -t flags 'update flag' flags
+      ;;
+    version)
+      flags=(
+        '--offline:skip checking GitHub remote version'
+        '--json:emit JSON output'
+      )
+      _describe -t flags 'version flag' flags
+      ;;
+    config)
+      if [[ "$cur" == -* ]]; then
+        _describe -t flags 'config flag' ('--json:emit JSON output')
+      elif (( CURRENT == 3 )); then
+        _describe -t actions 'config action' config_actions
+      elif (( CURRENT == 4 )) && [[ "${words[3]}" == (get|set|reset) ]]; then
+        _describe -t keys 'setting key' config_keys
+      elif (( CURRENT == 5 )) && [[ "${words[3]}" == "set" && "${words[4]}" == "provider" ]]; then
+        _describe -t providers 'provider' providers
+      elif (( CURRENT == 5 )) && [[ "${words[3]}" == "set" && "${words[4]}" == "model" ]]; then
+        _describe -t tiers 'model tier' model_tiers
+      fi
+      ;;
+    schemas)
+      if [[ "$cur" == -* ]]; then
+        flags=('--all:clear all cached schemas (with clear)' '--json:emit JSON output')
+        _describe -t flags 'schemas flag' flags
+      elif (( CURRENT == 3 )); then
+        _describe -t actions 'schemas action' schema_actions
+      fi
+      ;;
+    history)
+      if [[ "$cur" == -* ]]; then
+        flags=('--limit:number of recent jobs to list' '--json:emit JSON output')
+        _describe -t flags 'history flag' flags
+      elif (( CURRENT == 3 )); then
+        _describe -t actions 'history action' history_actions
+      fi
+      ;;
+    export)
+      case "$prev" in
+        --format) _describe -t formats 'output format' formats; return ;;
+        -o|--output) _files; return ;;
+      esac
+      if [[ "$cur" == -* ]]; then
+        flags=('--format:csv, json, or xlsx' '-o:output file path' '--output:output file path')
+        _describe -t flags 'export flag' flags
+      fi
+      ;;
+    provider)
+      if [[ "$cur" == -* ]]; then
+        flags=('--show:print currently selected provider')
+        _describe -t flags 'provider flag' flags
+      elif (( CURRENT == 3 )); then
+        _describe -t providers 'AI provider' providers
+      fi
+      ;;
+    ask)
+      if [[ "$prev" == "--model" ]]; then
+        _describe -t tiers 'model tier' model_tiers; return
+      fi
+      if [[ "$cur" == -* ]]; then
+        flags=('--model:fast, strong, or model name' '--system:system prompt line' '--timeout:seconds')
+        _describe -t flags 'ask flag' flags
+      fi
+      ;;
+    completion)
+      if (( CURRENT == 3 )); then
+        _describe -t shells 'shell' shells
+      fi
+      ;;
+    setup|doctor|help)
+      ;;
+  esac
+}
+
+_intelligent_web_scraper "$@"

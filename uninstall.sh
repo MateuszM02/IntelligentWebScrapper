@@ -81,12 +81,31 @@ remove_browsers() {
   "$python" -m playwright uninstall || echo "Could not remove Chromium." >&2
 }
 
+remove_completions() {
+  for rc in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile"; do
+    [ -f "$rc" ] && grep -Fq "# >>> intelligent-web-scraper completion >>>" "$rc" 2>/dev/null || continue
+    awk '/^# >>> intelligent-web-scraper completion >>>$/{skip=1;next}/^# <<< intelligent-web-scraper completion <<<$/{skip=0;next}!skip' "$rc" > "$rc.uninstall-tmp" || true
+    cat "$rc.uninstall-tmp" > "$rc" && rm -f "$rc.uninstall-tmp"
+    echo "Removed intelligent-web-scraper completion block from $rc"
+  done
+  pwsh_prof="$HOME/.config/powershell/Microsoft.PowerShell_profile.ps1"
+  if [ -f "$pwsh_prof" ] && grep -Fq "intelligent-web-scraper-completer.ps1" "$pwsh_prof" 2>/dev/null; then
+    grep -Fv "intelligent-web-scraper-completer.ps1" "$pwsh_prof" > "$pwsh_prof.uninstall-tmp" || true
+    cat "$pwsh_prof.uninstall-tmp" > "$pwsh_prof" && rm -f "$pwsh_prof.uninstall-tmp"
+  fi
+  delete \
+    "$HOME/.local/share/zsh/site-functions/_intelligent-web-scraper" \
+    "$HOME/.local/share/bash-completion/completions/intelligent-web-scraper" \
+    "$HOME/.config/powershell/intelligent-web-scraper-completer.ps1"
+}
+
 remove_app() {
   if have uv; then
     echo "Removing the intelligent-web-scraper command..."
     uv tool uninstall intelligent-web-scraper || true
   fi
-  delete "$tool_bin/intelligent-web-scraper"
+  delete "$tool_bin/intelligent-web-scraper" "$tool_bin/intelligentWebScraper"
+  remove_completions
 }
 
 remove_data() {

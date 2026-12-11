@@ -173,10 +173,39 @@ function Install-IntelligentWebScraper([string]$dir) {
     if ($LASTEXITCODE -ne 0) { throw "uv tool install failed" }
 }
 
+function Install-Completions([string]$dir) {
+    $src = [IO.Path]::Combine($dir, "src", "intelligent_web_scraper", "completions", "intelligent-web-scraper-completer.ps1")
+    if (-not (Test-Path -LiteralPath $src)) { return }
+    $compDir = Join-Path $env:LOCALAPPDATA "intelligent-web-scraper\completions"
+    New-Item -ItemType Directory -Force -Path $compDir | Out-Null
+    $dst = Join-Path $compDir "intelligent-web-scraper-completer.ps1"
+    Copy-Item -LiteralPath $src -Destination $dst -Force
+
+    $docs = [Environment]::GetFolderPath("MyDocuments")
+    $profiles = @(
+        (Join-Path $docs "PowerShell\Microsoft.PowerShell_profile.ps1"),
+        (Join-Path $docs "WindowsPowerShell\Microsoft.PowerShell_profile.ps1")
+    )
+    $block = "`n# >>> intelligent-web-scraper completion >>>`nif (Test-Path -LiteralPath '$dst') { . '$dst' }`n# <<< intelligent-web-scraper completion <<<`n"
+    foreach ($prof in $profiles) {
+        $pDir = Split-Path -Parent $prof
+        if (-not (Test-Path -LiteralPath $pDir)) {
+            if ($prof -like "*\WindowsPowerShell\*") { New-Item -ItemType Directory -Force -Path $pDir | Out-Null }
+            else { continue }
+        }
+        $raw = if (Test-Path -LiteralPath $prof) { Get-Content -LiteralPath $prof -Raw -ErrorAction SilentlyContinue } else { "" }
+        if ($null -eq $raw) { $raw = "" }
+        $cleaned = [regex]::Replace($raw, "(?ms)\r?\n?# >>> intelligent-web-scraper completion >>>.*?# <<< intelligent-web-scraper completion <<<\r?\n?", "")
+        Set-Content -LiteralPath $prof -Value ($cleaned.TrimEnd() + $block) -Encoding UTF8
+    }
+}
+
 # Lets tests load the functions above without installing anything.
 if ($env:INTELLIGENT_WEB_SCRAPER_INSTALL_SOURCE_ONLY -eq "1") { return }
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$prevVer = Get-InstalledVersion
+$newVer = Get-SourceVersion $here
 
 if (-not (Test-Command uv)) {
     Write-Host "Installing uv (Python package manager)..."
@@ -190,6 +219,15 @@ if (-not (Test-Command uv)) {
 Install-IntelligentWebScraper $here
 uv tool update-shell | Out-Null
 $env:PATH = "$toolBin;$env:PATH"
+Install-Completions $here
+
+try {
+    $tdir = ((uv tool dir 2>$null) | Out-String).Trim()
+    $appPy = if ($tdir) { Join-Path $tdir "intelligent-web-scraper\Scripts\python.exe" } else { "" }
+    if ($appPy -and (Test-Path -LiteralPath $appPy)) {
+        & $appPy -c "import sys; from pathlib import Path; from intelligent_web_scraper import updates; f = Path(sys.argv[1]); ov, nv = sys.argv[2], sys.argv[3]; m = updates.read_install_metadata(); updates.record_install_metadata(f, nv); ns = updates.parse_release_notes(f / 'CHANGELOG.md', ov, nv); print('What\'s new:') if ns else None; [print(f'  - {x}') for x in ns]" "$here" "$prevVer" "$newVer" 2>$null
+    }
+} catch {}
 
 if ($env:INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER -ne "1") {
     intelligent-web-scraper setup

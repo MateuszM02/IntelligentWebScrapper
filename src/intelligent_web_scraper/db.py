@@ -110,6 +110,11 @@ class Database:
             cur = c.execute("DELETE FROM schemas WHERE key=?", (key,))
             return cur.rowcount > 0
 
+    def clear_schemas(self) -> int:
+        with self._tx() as c:
+            cur = c.execute("DELETE FROM schemas")
+            return cur.rowcount
+
     # ---- jobs ----------------------------------------------------------
     def create_job(self, url: str, options: dict[str, Any]) -> str:
         job_id = uuid.uuid4().hex[:12]

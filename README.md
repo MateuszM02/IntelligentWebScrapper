@@ -62,10 +62,7 @@ structured data (JSON-LD), JSON files, PDF tables and sites you have scraped bef
 
 ## Update
 
-`git pull` (or download the ZIP again), then run the installer again. It rebuilds
-IntelligentWebScraper whenever the version in the folder differs from the installed one, and only reuses the
-cached build when they match. `intelligent-web-scraper --version` shows what you run. Whenever `intelligent-web-scraper` starts
-(`serve`, `scrape`, `doctor`) it checks for a newer version and says what to run, e.g.:
+Run `intelligent-web-scraper update` (`--dry-run` previews, `--force` discards local git edits or forces reinstall) from any terminal. It pulls clean git checkouts (or downloads the release archive for ZIP installs), re-runs the installer, refreshes shell completions, and prints release notes from `CHANGELOG.md`. You can also pull manually and re-run `install.sh` / `install.ps1`. `intelligent-web-scraper version` (and `--version`) shows your current version, git commit/branch, and install source check. Whenever `intelligent-web-scraper` starts (`serve`, `scrape`, `doctor`) it checks for a newer version and says what to run, e.g.:
 
 ```
 WARNING: you are using IntelligentWebScraper 0.2.0 instead of the newest 0.3.0 (on GitHub). Update with: git -C "C:\...\IntelligentWebScrapper" pull, then powershell -ExecutionPolicy Bypass -File "C:\...\IntelligentWebScrapper\install.ps1"
@@ -98,14 +95,24 @@ Set `INTELLIGENT_WEB_SCRAPER_AUTO_UNINSTALL=1` to answer yes to everything. Afte
 
 ## Use
 
+The installers also register **zsh, bash, and PowerShell tab autocompletion** (removed cleanly by the uninstallers).
+
 ```
 intelligent-web-scraper                      # opens the UI at http://127.0.0.1:8765
+intelligent-web-scraper help [command]       # formatted help list (also: -h / --help)
+intelligent-web-scraper version              # version, git commit, and install path check
+intelligent-web-scraper update [--dry-run]   # pull updates and refresh the install
 intelligent-web-scraper scrape URL -n 200    # one-off from the terminal -> CSV (-n = how many records)
-intelligent-web-scraper doctor               # checks the AI + browser
+intelligent-web-scraper config list          # list/get/set/reset settings.json overrides
+intelligent-web-scraper schemas list         # list/inspect/clear cached extraction schemas
+intelligent-web-scraper history [show <id>]  # list recent scrape jobs or inspect a job log
+intelligent-web-scraper export <id>          # re-export a previous job to csv / json / xlsx
+intelligent-web-scraper doctor               # checks the AI + browser + version health
 intelligent-web-scraper provider             # choose the AI: claude, chatgpt or gemini
 intelligent-web-scraper setup                # (re)download Chromium
 intelligent-web-scraper links URL            # every link of a page, as JSON (for other programs)
 intelligent-web-scraper ask --model fast     # one AI call: request on stdin, JSON reply (for other programs)
+intelligent-web-scraper completion zsh|bash|pwsh
 ```
 
 `links` prints `{"url": ..., "tier": "http" | "browser", "links": [{"url": ..., "text": ...}]}`: each address

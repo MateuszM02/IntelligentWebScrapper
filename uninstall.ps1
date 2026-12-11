@@ -82,8 +82,26 @@ function Remove-Browsers {
     if ($LASTEXITCODE -ne 0) { Write-Warning "Could not remove Chromium (exit code $LASTEXITCODE)." }
 }
 
+function Remove-Completions {
+    $docs = [Environment]::GetFolderPath("MyDocuments")
+    if ($docs) {
+        foreach ($rel in "PowerShell\Microsoft.PowerShell_profile.ps1", "WindowsPowerShell\Microsoft.PowerShell_profile.ps1") {
+            $prof = Join-Path $docs $rel
+            if (-not (Test-Path -LiteralPath $prof)) { continue }
+            $raw = Get-Content -LiteralPath $prof -Raw -ErrorAction SilentlyContinue
+            if ($raw -and $raw -match "# >>> intelligent-web-scraper completion >>>") {
+                $cleaned = [regex]::Replace($raw, "(?ms)\r?\n?# >>> intelligent-web-scraper completion >>>.*?# <<< intelligent-web-scraper completion <<<\r?\n?", "")
+                Set-Content -LiteralPath $prof -Value $cleaned -Encoding UTF8
+                Write-Host "Removed intelligent-web-scraper completion block from $prof"
+            }
+        }
+    }
+    Remove-Paths @((Join-Path $env:LOCALAPPDATA "intelligent-web-scraper\completions"))
+}
+
 function Remove-App {
     $exe = Join-Path $toolBin "intelligent-web-scraper.exe"
+    $exe2 = Join-Path $toolBin "intelligentWebScraper.exe"
     if (Test-Command uv) {
         Write-Host "Removing the intelligent-web-scraper command..."
         uv tool uninstall intelligent-web-scraper
@@ -94,7 +112,8 @@ function Remove-App {
             Write-Warning "intelligent-web-scraper is still running. Close it (its window, or Ctrl+C) and run this again."
         }
     }
-    Remove-Paths @(Join-Path (Get-DesktopDir) "IntelligentWebScraper.lnk")
+    Remove-Paths @($exe2, (Join-Path (Get-DesktopDir) "IntelligentWebScraper.lnk"))
+    Remove-Completions
 }
 
 function Remove-Data {
