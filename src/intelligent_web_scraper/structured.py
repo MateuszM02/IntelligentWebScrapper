@@ -18,6 +18,8 @@ RECORD_TYPES = {
     "course", "book", "movie", "softwareapplication", "apartment", "house",
 }
 USEFUL_KEYS = ("title", "name", "price", "salary", "company", "url", "link", "slug", "location")
+# A page's main items carry a human-readable title; lists without one (filter / category maps) are not them.
+TITLE_KEYS = ("title", "name", "position", "headline")
 MIN_AVG_FIELDS = 3.0
 
 
@@ -153,7 +155,7 @@ def from_embedded_json(doc: lxml_html.HtmlElement) -> list[dict[str, Any]]:
             counts = [_scalar_count(d) for d in candidate]
             avg = sum(counts) / len(counts)
             keys_text = " ".join(k.lower() for d in candidate[:5] for k in d)
-            if avg < 4 or not any(k in keys_text for k in USEFUL_KEYS):
+            if avg < 4 or not any(k in keys_text for k in TITLE_KEYS):
                 continue
             score = len(candidate) * avg
             if score > best_score:

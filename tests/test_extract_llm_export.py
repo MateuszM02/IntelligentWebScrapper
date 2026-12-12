@@ -3,6 +3,8 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
+from pathlib import Path
 
 import pytest
 from lxml import html as lxml_html
@@ -49,6 +51,18 @@ def test_embedded_next_data_records():
     rows, source = extract_structured(page)
     assert source == "embedded-json"
     assert len(rows) == 5 and rows[0]["title"] == "Offer 0"
+
+
+def test_embedded_json_skips_untitled_filter_lists():
+    """solid.jobs: a big category filter map (slug, category, ...) sits next to the offers; the offers win,
+    and with no offers the page falls through to the DOM / schema path instead of returning the filters."""
+    page = (Path(__file__).parent / "fixtures" / "ng_state_filters_and_offers.html").read_text(encoding="utf-8")
+    rows, source = extract_structured(page)
+    assert source == "embedded-json"
+    assert [r["jobTitle"] for r in rows] == ["Senior Java Developer", "Python Engineer", "QA Automation Engineer"]
+    assert rows[0]["companyName"] == "ACME" and rows[0]["jobOfferUrl"] == "/offer/101/senior-java-developer"
+    filters_only = re.sub(r',\s*"offers-search:it".*\}\}</script>', "}</script>", page, flags=re.S)
+    assert "Senior Java" not in filters_only and extract_structured(filters_only) == ([], "")
 
 
 def _embedded_page(records, links):
