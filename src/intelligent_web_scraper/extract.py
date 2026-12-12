@@ -141,6 +141,8 @@ class Extractor:
                     f"Cached schema for {key} is missing mandatory column(s) ({', '.join(missing)}); "
                     "asking the AI for an updated schema."
                 )
+            elif not can_generate:
+                self.log(f"Cached schema for {key} finds nothing on this page.")
             else:
                 self.log(f"Cached schema for {key} no longer fits ({q}); asking the AI for a new one.")
                 self.db.mark_schema_failed(key)
@@ -174,9 +176,10 @@ class Extractor:
             return cached_fallback
         return None
 
-    def remember(self, key: str, extraction: Extraction) -> None:
-        """Cache a new schema, or record that the cached one still works."""
-        if extraction.schema and extraction.method == "schema-new":
-            self.db.save_schema(key, extraction.schema)
+    def remember(self, key: str, extraction: Extraction, tier: str | None = None) -> None:
+        """Cache a new schema with the tier it works on, or record that the cached one still works."""
+        schema = extraction.schema
+        if schema and (extraction.method == "schema-new" or (tier and schema.get("tier") != tier)):
+            self.db.save_schema(key, {**schema, "tier": tier} if tier else schema)
         elif extraction.method == "schema":
             self.db.mark_schema_ok(key)

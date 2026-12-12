@@ -66,7 +66,7 @@ def test_broken_cached_schema_is_regenerated(db, site, fake_claude):
     run(db, f"{site}/jobs", max_pages=1)
     cached = db.list_schemas()[0]["key"]
     db.save_schema(cached, {"item_selector": "div.old-layout", "fields": [
-        {"name": "title", "selector": "h2", "type": "text", "multiple": False}], "next_page": None})
+        {"name": "title", "selector": "h2", "type": "text", "multiple": False}], "next_page": None, "tier": "http"})
     job, items = run(db, f"{site}/jobs", max_pages=1)
     assert job["status"] == "done" and job["method"] == "schema-new" and len(items) == 4
     assert fake_claude.calls == 2
@@ -143,6 +143,41 @@ def test_js_shell_escalates_to_browser(db, site, fake_claude):
     assert job["status"] == "done" and len(items) == 4
     assert fake_claude.calls == 1                            # no wasted call on the empty shell
     assert any("browser tier" in e["msg"] for e in job["log"])
+
+
+def test_a_schema_that_works_only_in_the_browser_costs_no_ai_call_next_time(db, fake_claude):
+    """solid.jobs: plain HTTP has plenty of text but no offers. Its cached schema failed there, so every
+    run asked the AI twice before the browser tier used that same cached schema successfully."""
+    plain = "<html><body>" + "<p>Offers, filters and categories, rendered by JavaScript.</p>" * 20 + "</body></html>"
+    rendered = listing_html("jobs", 3)
+    fetched: list[str] = []
+
+    class Fake(FakeBrowser):
+        def __init__(self, tier):
+            super().__init__(rendered if tier == "browser" else plain)
+            self.tier = tier
+
+        def fetch(self, url):
+            fetched.append(self.tier)
+            return Page(url=url, html=self.html, status=200, tier=self.tier)
+
+    def scrape():
+        fetched.clear()
+        return run(db, "https://jobs.example/offers/it", fetcher_factory=lambda tier, s: Fake(tier),
+                   respect_robots=False, max_pages=1)
+
+    assert scrape()[0]["status"] == "done"
+    learned = fake_claude.calls
+    key = db.list_schemas()[0]["key"]
+    assert db.get_schema(key)["tier"] == "browser"
+
+    db.save_schema(key, {k: v for k, v in db.get_schema(key).items() if k != "tier"})   # cached before tiers
+    job, items = scrape()
+    assert (job["method"], len(items), fake_claude.calls) == ("schema", 4, learned)
+    assert db.get_schema(key)["tier"] == "browser"
+
+    job, items = scrape()                                    # now it starts in the browser
+    assert (job["method"], len(items), fake_claude.calls, fetched[0]) == ("schema", 4, learned, "browser")
 
 
 def test_browser_unavailable_gives_clear_error(db, site, fake_claude):
