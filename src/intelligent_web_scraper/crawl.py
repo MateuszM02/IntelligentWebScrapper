@@ -176,7 +176,14 @@ class WebCrawl:
 
     # ------------------------------------------------------------------ page 1
     def _first_page(self) -> Page:
-        tiers = ["browser"] if self.opts.force_browser else ["http", "browser"]
+        # A cached schema remembers the tier it works on: one learned in the browser starts there, and
+        # one not proven over HTTP gets a browser try before any AI call (solid.jobs: 2 calls per run).
+        cached = None if self.opts.regenerate_schema else self.extractor.db.get_schema(self.key)
+        learned_on = (cached or {}).get("tier")
+        if self.opts.force_browser:
+            tiers = ["browser"]
+        else:
+            tiers = ["browser", "http"] if learned_on == "browser" else ["http", "browser"]
         last_error = ""
         for tier in tiers:
             try:
@@ -193,7 +200,8 @@ class WebCrawl:
                     last_error = str(exc)
                     continue
                 raise
-            can_generate = tier == tiers[-1] or not looks_like_js_shell(page.html)
+            cache_wants_browser = tier == "http" and cached and learned_on != "http"
+            can_generate = tier == tiers[-1] or not (looks_like_js_shell(page.html) or cache_wants_browser)
             extraction = self.extractor.extract(
                 self.key, page,
                 regenerate=self.opts.regenerate_schema,
@@ -208,9 +216,9 @@ class WebCrawl:
                 self.visited.add(page.url)
                 self.log(f"Page 1: {len(extraction.rows)} items via {extraction.method}.")
                 self.collector.add(extraction.rows, base_url=page.url)
-                self.extractor.remember(self.key, extraction)
+                self.extractor.remember(self.key, extraction, tier)
                 return page
-            if tier != tiers[-1]:
+            if tier == "http" and tier != tiers[-1]:
                 self.log("Nothing extractable over plain HTTP (page may need JavaScript).")
         hint = f" Last problem: {last_error}" if last_error else ""
         raise ScrapeError("Could not extract any items from this page." + hint)
