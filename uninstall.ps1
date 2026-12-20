@@ -5,8 +5,8 @@
 # Always removes: the intelligent-web-scraper command, the Chromium it downloaded (kept only while
 # another Playwright program still uses it), the desktop shortcut, and every INTELLIGENT_WEB_SCRAPER_*
 # environment variable saved for your user (and for the whole computer when run as administrator).
-# Asks first (Enter = yes) before deleting your scrape history (with the AI you chose and a Gemini key),
-# and before removing what other programs may use too: the Claude CLI, the Codex CLI, Git and uv (with
+# Asks first (Enter = yes) before deleting your scrape history (with the AI you chose),
+# and before removing what other programs may use too: the Claude CLI, Codex CLI, Antigravity CLI (agy), Git and uv (with
 # the Python and download cache it keeps).
 # %USERPROFILE%\.local\bin is taken off PATH once nothing is left in it.
 #
@@ -126,7 +126,7 @@ function Remove-Data {
     $found = @((Join-Path $env:LOCALAPPDATA "intelligent-web-scraper"), (Join-Path $crawlBase ".crawl4ai")) |
         Where-Object { Test-Path -LiteralPath $_ }
     if (-not $found) { return }
-    if (Confirm-Step "Delete your scrape history, saved site recipes, AI choice (and Gemini key) and page cache ($($found -join ', '))?") {
+    if (Confirm-Step "Delete your scrape history, saved site recipes, AI choice and page cache ($($found -join ', '))?") {
         Remove-Paths $found
     } else {
         Write-Host "Kept: $($found -join ', ')"
@@ -185,6 +185,28 @@ function Remove-CodexCli {
     $keep = @($entries | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd("\") -ne $bin })
     if ($keep.Count -ne $entries.Count) { Set-UserPath ($keep -join ";") }
     Write-Host "Your Codex settings and login ($env:USERPROFILE\.codex) were kept; delete them too if you want them gone."
+}
+
+function Remove-AgyCli {
+    $dir = Join-Path $env:LOCALAPPDATA "agy"
+    $binExe = Join-Path $dir "bin\agy.exe"
+    $toolExe = Join-Path $toolBin "agy.exe"
+    if (-not (Test-Path -LiteralPath $dir) -and -not (Test-Path -LiteralPath $binExe) -and -not (Test-Path -LiteralPath $toolExe)) {
+        if (Test-Command agy) {
+            Write-Host "The Antigravity CLI at $((Get-Command agy).Source) was not installed by install.ps1; remove it manually."
+        }
+        return
+    }
+    if (-not (Confirm-Step "Remove the Antigravity CLI (agy) too? Other programs may use it.")) {
+        Write-Host "Kept the Antigravity CLI."
+        return
+    }
+    Remove-Paths @($dir, $toolExe)
+    $bin = Join-Path $dir "bin"
+    $entries = @((Get-UserPath) -split ";" | Where-Object { $_ })
+    $keep = @($entries | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd("\") -ne $bin })
+    if ($keep.Count -ne $entries.Count) { Set-UserPath ($keep -join ";") }
+    Write-Host "Your Antigravity settings and login ($env:USERPROFILE\.gemini) were kept; delete them too if you want them gone."
 }
 
 function Remove-Git {
@@ -249,7 +271,7 @@ function Remove-ToolBinFromPath {
 function Invoke-Uninstall {
     Write-Host "Uninstalling IntelligentWebScraper..."
     foreach ($step in "Remove-Browsers", "Remove-App", "Remove-Data", "Remove-SavedEnvironmentVariables",
-                      "Remove-ClaudeCli", "Remove-CodexCli", "Remove-Git", "Remove-Uv", "Remove-ToolBinFromPath") {
+                      "Remove-ClaudeCli", "Remove-CodexCli", "Remove-AgyCli", "Remove-Git", "Remove-Uv", "Remove-ToolBinFromPath") {
         try { & $step } catch { Write-Warning "$step failed: $($_.Exception.Message)" }
     }
     Write-Host ""

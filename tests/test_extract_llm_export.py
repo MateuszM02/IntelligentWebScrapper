@@ -219,8 +219,8 @@ def test_claude_gets_our_system_prompt_and_reports_usage(fake_claude):
 def test_models_follow_the_chosen_ai():
     from intelligent_web_scraper.config import resolve_model  # noqa: PLC0415
 
-    assert resolve_model("fast", "chatgpt") == "gpt-6-luna" and resolve_model("strong", "gemini") == "gemini-pro-latest"
-    assert resolve_model("haiku", "gemini") == "gemini-flash-latest"      # an old setting keeps its tier
+    assert resolve_model("fast", "chatgpt") == "gpt-6-luna" and resolve_model("strong", "antigravity") == "gemini-4-hydrogen-high"
+    assert resolve_model("haiku", "antigravity") == "gemini-helium-low"      # an old setting keeps its tier
     assert resolve_model("my-own-model", "claude") == "my-own-model"
 
 
@@ -253,25 +253,9 @@ def test_codex_runs_without_shell_user_config_or_its_own_prompt(monkeypatch):
     assert seen["instructions"] == llm.SYSTEM and not list(seen["cwd"].glob("*"))   # temp folder is gone
 
 
-def test_gemini_api_call(monkeypatch):
+def test_gemini_api_provider_is_rejected(monkeypatch):
     monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_PROVIDER", "gemini")
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    seen = {}
-
-    class Reply:
-        status_code, text = 200, ""
-
-        @staticmethod
-        def json():
-            return {"candidates": [{"content": {"parts": [{"text": "plan", "thought": True}, {"text": "[]"}]}}],
-                    "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 2, "thoughtsTokenCount": 4}}
-
-    monkeypatch.setattr(llm.httpx, "post", lambda url, **kw: (seen.update(url=url, **kw), Reply)[1])
-    assert llm.complete("the page") == ("[]", {"input_tokens": 9, "output_tokens": 6}, "gemini-pro-latest")
-    assert seen["url"].endswith("/gemini-pro-latest:generateContent") and seen["headers"] == {"x-goog-api-key": "test-key"}
-    assert seen["json"]["systemInstruction"]["parts"][0]["text"] == llm.SYSTEM
-    monkeypatch.delenv("GEMINI_API_KEY")
-    with pytest.raises(llm.LLMError, match="No Gemini API key"):
+    with pytest.raises(llm.LLMError, match="No AI chosen yet"):
         llm.complete("the page")
 
 

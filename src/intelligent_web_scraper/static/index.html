@@ -103,7 +103,7 @@
           <option value="">(not chosen)</option>
           <option value="claude">Claude (Claude CLI)</option>
           <option value="chatgpt">ChatGPT (Codex CLI)</option>
-          <option value="gemini">Gemini (Gemini API)</option>
+          <option value="antigravity">Antigravity (Antigravity CLI / Google Pro pool)</option>
         </select>
       </div>
       <div>
@@ -138,13 +138,13 @@
         <label for="cfg-codex-bin">Codex CLI binary <span class="env-tag" id="env-codex_bin"></span></label>
         <input id="cfg-codex-bin" type="text">
       </div>
+      <div>
+        <label for="cfg-agy-bin">Antigravity CLI binary <span class="env-tag" id="env-agy_bin"></span></label>
+        <input id="cfg-agy-bin" type="text">
+      </div>
       <div style="grid-column: 1 / -1;">
         <label for="cfg-ua">User-Agent <span class="env-tag" id="env-user_agent"></span></label>
         <input id="cfg-ua" type="text">
-      </div>
-      <div style="grid-column: 1 / -1;">
-        <label for="cfg-gemini-key">Gemini API key (write-only) <span class="env-tag" id="env-gemini-key"></span></label>
-        <input id="cfg-gemini-key" type="password" autocomplete="off" placeholder="Leave blank to keep existing key">
       </div>
     </div>
     <div id="settings-status" class="hint" style="margin-top:10px;"></div>
@@ -467,16 +467,14 @@ async function loadSettings() {
     $('cfg-sample-chars').value = v.sample_chars ?? 60000;
     $('cfg-claude-bin').value = v.claude_bin || 'claude';
     $('cfg-codex-bin').value = v.codex_bin || 'codex';
+    $('cfg-agy-bin').value = v.agy_bin || 'agy';
     $('cfg-ua').value = v.user_agent || '';
-    $('cfg-gemini-key').value = '';
     $('settings-dir').textContent = s.data_dir || '';
     const overrides = s.env_overrides || {};
-    ['provider','model','delay_s','llm_timeout_s','http_timeout_s','scroll_pause_ms','sample_chars','claude_bin','codex_bin','user_agent'].forEach(k => {
+    ['provider','model','delay_s','llm_timeout_s','http_timeout_s','scroll_pause_ms','sample_chars','claude_bin','codex_bin','agy_bin','user_agent'].forEach(k => {
       const tag = $('env-' + k);
       if (tag) tag.textContent = overrides[k] ? `(env: ${overrides[k]})` : '';
     });
-    const gTag = $('env-gemini-key');
-    if (gTag) gTag.textContent = s.gemini_key_from_env ? '(from env)' : (s.gemini_key_set ? '(saved in .env)' : '(not set)');
   } catch (e) {
     $('settings-status').className = 'hint err';
     $('settings-status').textContent = 'Could not load settings: ' + e.message;
@@ -499,11 +497,10 @@ async function saveSettings() {
         sample_chars: parseInt($('cfg-sample-chars').value, 10),
         claude_bin: $('cfg-claude-bin').value.trim(),
         codex_bin: $('cfg-codex-bin').value.trim(),
+        agy_bin: $('cfg-agy-bin').value.trim(),
         user_agent: $('cfg-ua').value.trim(),
       },
     };
-    const key = $('cfg-gemini-key').value.trim();
-    if (key) payload.gemini_api_key = key;
     await api('/api/settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },

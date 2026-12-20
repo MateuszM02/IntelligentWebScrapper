@@ -20,9 +20,9 @@ def test_bug1_invalid_env_vars_do_not_crash_get_settings_and_store_provider_pres
 
     # store_provider preserves other saved settings instead of wiping settings.json
     (tmp_path / "settings.json").write_text(json.dumps({"provider": "claude", "delay_s": 2.5}), encoding="utf-8")
-    config.store_provider("gemini")
+    config.store_provider("antigravity")
     saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
-    assert saved == {"provider": "gemini", "delay_s": 2.5}
+    assert saved == {"provider": "antigravity", "delay_s": 2.5}
 
 
 def test_bug2_pipeline_reads_live_settings_when_unpinned_and_server_guards_headers(db, monkeypatch, tmp_path):
@@ -31,8 +31,8 @@ def test_bug2_pipeline_reads_live_settings_when_unpinned_and_server_guards_heade
     config.store_provider("claude")
     pipe = Pipeline(db)
     assert pipe.settings.provider == "claude"
-    config.store_provider("gemini")
-    assert pipe.settings.provider == "gemini"
+    config.store_provider("antigravity")
+    assert pipe.settings.provider == "antigravity"
 
     app = server.create_app(db=db, pipeline=pipe)
     with TestClient(app, base_url="http://127.0.0.1:8765") as c:

@@ -37,12 +37,12 @@ def uploads_dir() -> Path:
     return path
 
 
-# The AIs IntelligentWebScraper can use, and each one's fast and strong model. Claude and ChatGPT run
-# through their CLIs (the user's subscription login), Gemini through its API (a free AI Studio key).
+# The AIs IntelligentWebScraper can use, and each one's fast and strong model. Each runs through its CLI
+# (the user's subscription or Google AI Pro / Antigravity account pool).
 PROVIDERS = {
     "claude": {"label": "Claude", "fast": "haiku", "strong": "sonnet"},
     "chatgpt": {"label": "ChatGPT", "fast": "gpt-6-luna", "strong": "gpt-6.2-sol"},
-    "gemini": {"label": "Gemini", "fast": "gemini-flash-latest", "strong": "gemini-pro-latest"},
+    "antigravity": {"label": "Antigravity", "fast": "gemini-helium-low", "strong": "gemini-4-hydrogen-high"},
 }
 TIERS = ("fast", "strong")
 
@@ -97,28 +97,6 @@ def store_provider(name: str) -> None:
     _atomic_write_json(_settings_file(), data)
 
 
-def _key_file() -> Path:
-    return data_dir() / ".env"
-
-
-def gemini_key() -> str:
-    """GEMINI_API_KEY (or GOOGLE_API_KEY) from the environment, else from the data folder's .env."""
-    key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-    if key:
-        return key
-    try:
-        lines = _key_file().read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return ""
-    return next((line.split("=", 1)[1].strip() for line in lines if line.startswith("GEMINI_API_KEY=")), "")
-
-
-def store_gemini_key(key: str) -> None:
-    path = _key_file()
-    path.write_text(f"GEMINI_API_KEY={key}\n", encoding="utf-8")
-    path.chmod(0o600)
-
-
 @dataclass(frozen=True)
 class Settings:
     # The AI that writes extraction schemas: a key of PROVIDERS ("" = not chosen yet), and its model
@@ -127,6 +105,7 @@ class Settings:
     model: str = "strong"
     claude_bin: str = "claude"
     codex_bin: str = "codex"
+    agy_bin: str = "agy"
     llm_timeout_s: int = 300
     # Politeness defaults.
     delay_s: float = 1.5
@@ -143,6 +122,7 @@ ENV_MAP = {
     "model": "INTELLIGENT_WEB_SCRAPER_MODEL",
     "claude_bin": "INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN",
     "codex_bin": "INTELLIGENT_WEB_SCRAPER_CODEX_BIN",
+    "agy_bin": "INTELLIGENT_WEB_SCRAPER_AGY_BIN",
     "llm_timeout_s": "INTELLIGENT_WEB_SCRAPER_LLM_TIMEOUT",
     "delay_s": "INTELLIGENT_WEB_SCRAPER_DELAY",
     "http_timeout_s": "INTELLIGENT_WEB_SCRAPER_HTTP_TIMEOUT",
@@ -166,7 +146,7 @@ def validate_settings_updates(updates: dict[str, Any]) -> tuple[dict[str, Any], 
         else:
             cleaned["provider"] = val.strip()
 
-    for text_key in ("model", "claude_bin", "codex_bin", "user_agent"):
+    for text_key in ("model", "claude_bin", "codex_bin", "agy_bin", "user_agent"):
         if text_key in updates:
             val = updates[text_key]
             if not isinstance(val, str) or not val.strip():
@@ -202,19 +182,15 @@ def validate_settings_updates(updates: dict[str, Any]) -> tuple[dict[str, Any], 
     return cleaned, errors
 
 
-def save_settings(updates: dict[str, Any], gemini_api_key: str | None = None) -> list[str]:
-    """Validate and atomically save settings to settings.json (and optional Gemini key to .env)."""
+def save_settings(updates: dict[str, Any]) -> list[str]:
+    """Validate and atomically save settings to settings.json."""
     cleaned, errors = validate_settings_updates(updates)
-    if gemini_api_key is not None and not isinstance(gemini_api_key, str):
-        errors.append("gemini_api_key must be a string")
     if errors:
         return errors
 
     data = load_stored_settings()
     data.update(cleaned)
     _atomic_write_json(_settings_file(), data)
-    if isinstance(gemini_api_key, str) and gemini_api_key.strip():
-        store_gemini_key(gemini_api_key.strip())
     return []
 
 
@@ -231,8 +207,6 @@ def settings_payload() -> dict[str, Any]:
         "values": effective,
         "saved": {k: saved[k] for k in ENV_MAP if k in saved},
         "env_overrides": env_overrides,
-        "gemini_key_set": bool(gemini_key()),
-        "gemini_key_from_env": bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")),
         "providers": PROVIDERS,
         "data_dir": str(data_dir()),
     }

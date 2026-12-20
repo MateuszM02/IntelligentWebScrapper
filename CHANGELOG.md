@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.29.0
+- Added `antigravity` AI provider using the official Antigravity CLI (`agy login`, `agy --input-format stream-json --output-format stream-json`) so Google AI Pro users draw from their Antigravity quota pool.
+- Removed the free-tier Gemini API key (`gemini` / `GEMINI_API_KEY`) provider option across installers, CLI, settings, web UI, completions, and tests.
+- Added Antigravity CLI (`agy`) cleanup support to `uninstall.sh` and `uninstall.ps1`.
+
 ## 0.26.0
 - Added `update` (`--dry-run`, `--force`) and `version` (`--offline`, `--json`) CLI commands with install-folder and GitHub mismatch checks plus delta release notes.
 - Added unified `help` command and aligned usage output while keeping `--version` and per-command `-h` flags.

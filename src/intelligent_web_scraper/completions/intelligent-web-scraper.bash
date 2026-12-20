@@ -7,7 +7,7 @@ _intelligent_web_scraper_complete() {
 
   local commands="help version update serve scrape links config schemas history export provider setup doctor ask completion"
   local config_actions="list get set reset"
-  local config_keys="provider model claude_bin codex_bin llm_timeout_s delay_s http_timeout_s scroll_pause_ms user_agent sample_chars"
+  local config_keys="provider model claude_bin codex_bin agy_bin llm_timeout_s delay_s http_timeout_s scroll_pause_ms user_agent sample_chars"
   local schema_actions="list inspect clear"
   local history_actions="list show"
 
@@ -54,7 +54,7 @@ _intelligent_web_scraper_complete() {
       elif [ "$COMP_CWORD" -eq 3 ] && [[ "$prev" == "get" || "$prev" == "set" || "$prev" == "reset" ]]; then
         COMPREPLY=( $(compgen -W "$config_keys" -- "$cur") )
       elif [ "$COMP_CWORD" -eq 4 ] && [ "${COMP_WORDS[2]}" = "set" ] && [ "${COMP_WORDS[3]}" = "provider" ]; then
-        COMPREPLY=( $(compgen -W "claude chatgpt gemini" -- "$cur") )
+        COMPREPLY=( $(compgen -W "claude chatgpt antigravity" -- "$cur") )
       elif [ "$COMP_CWORD" -eq 4 ] && [ "${COMP_WORDS[2]}" = "set" ] && [ "${COMP_WORDS[3]}" = "model" ]; then
         COMPREPLY=( $(compgen -W "fast strong" -- "$cur") )
       fi
@@ -86,7 +86,7 @@ _intelligent_web_scraper_complete() {
       if [[ "$cur" == -* ]]; then
         COMPREPLY=( $(compgen -W "--show" -- "$cur") )
       elif [ "$COMP_CWORD" -eq 2 ]; then
-        COMPREPLY=( $(compgen -W "claude chatgpt gemini" -- "$cur") )
+        COMPREPLY=( $(compgen -W "claude chatgpt antigravity" -- "$cur") )
       fi
       ;;
     ask)

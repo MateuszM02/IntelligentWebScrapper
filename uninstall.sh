@@ -6,8 +6,8 @@
 # Always removes: the intelligent-web-scraper command, the Chromium it downloaded (kept only while
 # another Playwright program still uses it), and every INTELLIGENT_WEB_SCRAPER_* variable set in
 # your shell startup files (~/.profile, ~/.bashrc, ~/.zshrc, fish's config.fish, ...).
-# Asks first (Enter = yes) before deleting your scrape history (with the AI you chose and a Gemini key),
-# and before removing what other programs may use too: the Claude CLI, the Codex CLI, Git and uv (with
+# Asks first (Enter = yes) before deleting your scrape history (with the AI you chose),
+# and before removing what other programs may use too: the Claude CLI, Codex CLI, Antigravity CLI (agy), Git and uv (with
 # the Python and download cache it keeps).
 # ~/.local/bin is taken off PATH once nothing is left in it.
 #
@@ -118,7 +118,7 @@ remove_data() {
   found=""
   for path in "$data" "$cache"; do [ -e "$path" ] && found="${found:+$found, }$path"; done
   [ -n "$found" ] || return 0
-  if confirm "Delete your scrape history, saved site recipes, AI choice (and Gemini key) and page cache ($found)?"; then
+  if confirm "Delete your scrape history, saved site recipes, AI choice and page cache ($found)?"; then
     delete "$data" "$cache"
   else
     echo "Kept: $found"
@@ -153,6 +153,19 @@ remove_codex() {
   fi
   delete "$tool_bin/codex" "$tool_bin/codex-code-mode-host" "$packages"
   echo "Your Codex settings and login (~/.codex) were kept; delete them too if you want them gone."
+}
+
+# The Antigravity CLI (agy) as its official installer leaves it: ~/.local/bin/agy.
+remove_agy() {
+  if [ ! -e "$tool_bin/agy" ]; then
+    if have agy; then echo "The Antigravity CLI at $(command -v agy) was not installed by install.sh; remove it manually."; fi
+    return 0
+  fi
+  if ! confirm "Remove the Antigravity CLI (agy) too? Other programs may use it."; then
+    echo "Kept the Antigravity CLI."; return 0
+  fi
+  delete "$tool_bin/agy" "$HOME/.cache/antigravity"
+  echo "Your Antigravity settings and login (~/.gemini) were kept; delete them too if you want them gone."
 }
 
 remove_git() {
@@ -206,6 +219,7 @@ uninstall_all() {
   remove_saved_environment_variables
   remove_claude
   remove_codex
+  remove_agy
   remove_git
   remove_uv
   clean_tool_bin

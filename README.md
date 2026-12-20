@@ -3,7 +3,7 @@
 Paste a URL (a page of job offers, a shop category, ...) and get a table you can sort,
 filter and export to CSV / Excel / JSON. It runs **locally** on your computer; nothing is sent
 anywhere except the websites you scrape and, once per new site, a trimmed copy of one page
-to the AI you chose (Claude, ChatGPT or Gemini).
+to the AI you chose (Claude, ChatGPT or Antigravity).
 
 Desktop first (Windows, macOS, Linux). Android comes later.
 
@@ -27,13 +27,12 @@ Everything (uv, Python 3.12, Chromium) is installed for you. Then the installer 
 |---|---|---|
 | Claude | Claude CLI (`claude -p`) | a Claude subscription |
 | ChatGPT | Codex CLI (`codex exec`) | a ChatGPT subscription |
-| Gemini | Gemini API | a free API key from [AI Studio](https://aistudio.google.com/apikey); the installer asks for it |
+| Antigravity | Antigravity CLI (`agy`) | your Google account (`agy login`, uses Google AI Pro / Antigravity pool) |
 
-The choice is saved in the data folder (`settings.json`; a Gemini key goes to `.env` there, readable only
-by you). Change it any time with `intelligent-web-scraper provider`. Finally the installer offers to install
+The choice is saved in the data folder (`settings.json`). Change it any time with `intelligent-web-scraper provider`. Finally the installer offers to install
 **Git** and the chosen AI's CLI if they are missing, and to log in.
 Answer Enter for yes, `n` for no. Set `INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL=1` to install both without asking
-(login is never automatic: it opens your browser), and `INTELLIGENT_WEB_SCRAPER_PROVIDER=claude|chatgpt|gemini`
+(login is never automatic: it opens your browser), and `INTELLIGENT_WEB_SCRAPER_PROVIDER=claude|chatgpt|antigravity`
 to choose the AI without being asked.
 
 No Git yet? On the GitHub page of the repository choose *Code → Download ZIP*, unzip it and run
@@ -56,8 +55,8 @@ sh IntelligentWebScrapper/install.sh
 (The repo is private, so `git clone` asks you to sign in to GitHub the first time.)
 
 The AI writes the extraction recipe for each new site with its strong model:
-Claude `sonnet`, ChatGPT `gpt-6.2-sol`, Gemini `gemini-pro-latest` (JobFinder also uses the fast ones:
-`haiku`, `gpt-6-luna`, `gemini-flash-latest`). Without an AI, pages that already contain
+Claude `sonnet`, ChatGPT `gpt-6.2-sol`, Antigravity `gemini-4-hydrogen-high` (JobFinder also uses the fast ones:
+`haiku`, `gpt-6-luna`, `gemini-helium-low`). Without an AI, pages that already contain
 structured data (JSON-LD), JSON files, PDF tables and sites you have scraped before still work.
 
 ## Update
@@ -88,9 +87,9 @@ It always removes the `intelligent-web-scraper` command, the Chromium it downloa
 Playwright program still uses it), the desktop shortcut, and every saved `INTELLIGENT_WEB_SCRAPER_*`
 environment variable (Windows: your user's, and the computer's when run as administrator;
 macOS / Linux: lines in `~/.profile`, `~/.bashrc`, `~/.zshrc`, fish's `config.fish`, ...).
-It asks first (Enter = yes) before deleting your scrape history, saved recipes and AI choice (with a Gemini key), and before
-removing the tools other programs may use too: the Claude CLI, the Codex CLI, Git and uv (with its Python and cache).
-Your Claude and Codex settings and logins (`~/.claude`, `~/.codex`) stay. `~/.local/bin` leaves PATH once it is empty.
+It asks first (Enter = yes) before deleting your scrape history, saved recipes and AI choice, and before
+removing the tools other programs may use too: the Claude CLI, Codex CLI, Antigravity CLI (`agy`), Git and uv (with its Python and cache).
+Your Claude, Codex, and Antigravity settings and logins (`~/.claude`, `~/.codex`, `~/.gemini`) stay. `~/.local/bin` leaves PATH once it is empty.
 Set `INTELLIGENT_WEB_SCRAPER_AUTO_UNINSTALL=1` to answer yes to everything. Afterwards you can delete the folder.
 
 ## Use
@@ -108,7 +107,7 @@ intelligent-web-scraper schemas list         # list/inspect/clear cached extract
 intelligent-web-scraper history [show <id>]  # list recent scrape jobs or inspect a job log
 intelligent-web-scraper export <id>          # re-export a previous job to csv / json / xlsx
 intelligent-web-scraper doctor               # checks the AI + browser + version health
-intelligent-web-scraper provider             # choose the AI: claude, chatgpt or gemini
+intelligent-web-scraper provider             # choose the AI: claude, chatgpt or antigravity
 intelligent-web-scraper setup                # (re)download Chromium
 intelligent-web-scraper links URL            # every link of a page, as JSON (for other programs)
 intelligent-web-scraper ask --model fast     # one AI call: request on stdin, JSON reply (for other programs)
@@ -257,11 +256,10 @@ Click **Settings** in the localhost web UI (`intelligent-web-scraper` or `intell
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `INTELLIGENT_WEB_SCRAPER_PROVIDER` | the saved choice | `claude`, `chatgpt` or `gemini` |
+| `INTELLIGENT_WEB_SCRAPER_PROVIDER` | the saved choice | `claude`, `chatgpt` or `antigravity` |
 | `INTELLIGENT_WEB_SCRAPER_MODEL` | `strong` | `fast`, `strong` or a model name of the chosen AI |
-| `INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN` / `_CODEX_BIN` | `claude` / `codex` | Path or name of the CLI |
+| `INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN` / `_CODEX_BIN` / `_AGY_BIN` | `claude` / `codex` / `agy` | Path or name of the CLI |
 | `INTELLIGENT_WEB_SCRAPER_LLM_TIMEOUT` | `300` | Seconds for one AI call |
-| `GEMINI_API_KEY` | the saved key | Gemini API key (wins over the saved one) |
 | `INTELLIGENT_WEB_SCRAPER_DELAY` | `1.5` | Seconds between page requests |
 | `INTELLIGENT_WEB_SCRAPER_HTTP_TIMEOUT` | `30` | Seconds for one HTTP page request |
 | `INTELLIGENT_WEB_SCRAPER_SAMPLE_CHARS` | `60000` | Max trimmed HTML chars sent to AI for schema generation |
@@ -280,8 +278,8 @@ Click **Settings** in the localhost web UI (`intelligent-web-scraper` or `intell
 - Page content is treated as untrusted, and the AI gets our own system prompt, not its CLI's (which
   carries your folders and CLAUDE.md / AGENTS.md files). Claude runs with every tool disabled, MCP servers
   and CLAUDE.md files included; Codex in a
-  read-only sandbox, in an empty folder, without its shell tool, your config.toml or MCP servers; Gemini
-  is a plain API call with no tools.
+  read-only sandbox, in an empty folder, without its shell tool, your config.toml or MCP servers; Antigravity
+  runs via `agy` in an empty folder with slash commands disabled and API keys stripped.
 - CSV / Excel exports neutralise cells starting with `=`, `+`, `@`, `-` so scraped text can't run as a formula.
 - `robots.txt` is respected by default (a checkbox turns it off): checked for every page, and its
   `Crawl-delay` is kept if it asks for more than the delay above.

@@ -7,11 +7,11 @@
 #
 # Installs uv (if missing), then IntelligentWebScraper into its own isolated Python environment,
 # then downloads Chromium for JavaScript-heavy sites. Then it asks which AI to use (Claude, ChatGPT
-# or Gemini), and offers to install Git and that AI's CLI if they are missing, and to log in.
+# or Antigravity), and offers to install Git and that AI's CLI if they are missing, and to log in.
 # Safe to re-run to update (git pull first). uninstall.ps1 removes it all again.
 #
 # Environment variables:
-#   INTELLIGENT_WEB_SCRAPER_PROVIDER             claude, chatgpt or gemini: use it without asking
+#   INTELLIGENT_WEB_SCRAPER_PROVIDER             claude, chatgpt or antigravity: use it without asking
 #   INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER=1       skip the Chromium download
 #   INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL=1       install Git / the AI's CLI without asking
 #   INTELLIGENT_WEB_SCRAPER_NO_EXTRAS=1          never offer Git / the AI's CLI
@@ -82,10 +82,11 @@ function Install-Git {
     } finally { Remove-Item $file -ErrorAction SilentlyContinue }
 }
 
-# The CLI of the chosen AI (Gemini needs none, only an API key), with its official install command.
+# The CLI of the chosen AI, with its official install and login commands.
 $llmClis = @{
-    claude  = @{ Cli = "claude"; Name = "Claude CLI"; Install = "irm https://claude.ai/install.ps1 | iex"; Login = "claude auth login" }
-    chatgpt = @{ Cli = "codex"; Name = "Codex CLI"; Install = "irm https://chatgpt.com/codex/install.ps1 | iex"; Login = "codex login" }
+    claude      = @{ Cli = "claude"; Name = "Claude CLI"; Install = "irm https://claude.ai/install.ps1 | iex"; Login = "claude auth login" }
+    chatgpt     = @{ Cli = "codex"; Name = "Codex CLI"; Install = "irm https://chatgpt.com/codex/install.ps1 | iex"; Login = "codex login" }
+    antigravity = @{ Cli = "agy"; Name = "Antigravity CLI"; Install = "irm https://antigravity.google/cli/install.ps1 | iex"; Login = "agy login" }
 }
 
 function Install-Cli($c) {
@@ -99,11 +100,12 @@ function Install-Cli($c) {
 
 function Test-CliLoggedIn($c) {
     if ($c.Cli -eq "codex") { codex login status *> $null; return $LASTEXITCODE -eq 0 }
+    if ($c.Cli -eq "agy") { agy login --status *> $null; return $LASTEXITCODE -eq 0 }
     try { $out = (claude auth status 2>$null) -join "" } catch { return $false }
     return [bool]($out -match '"loggedIn"\s*:\s*true')
 }
 
-# $provider: the chosen AI (claude, chatgpt or gemini).
+# $provider: the chosen AI (claude, chatgpt or antigravity).
 function Invoke-Extras([string]$provider) {
     if ($env:INTELLIGENT_WEB_SCRAPER_NO_EXTRAS -eq "1") { return }
     if (-not (Test-Command git)) {

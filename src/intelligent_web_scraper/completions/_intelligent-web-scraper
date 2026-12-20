@@ -14,7 +14,7 @@ _intelligent_web_scraper() {
     'schemas:list, inspect, or clear cached extraction schemas'
     'history:list recent scrape jobs or inspect a job log'
     'export:re-export items from a past scrape job'
-    'provider:choose AI provider (claude, chatgpt, or gemini)'
+    'provider:choose AI provider (claude, chatgpt, or antigravity)'
     'setup:download Chromium for the browser tier'
     'doctor:check AI provider, Chromium, and version status'
     'ask:send one prompt on stdin and print JSON reply'
@@ -29,10 +29,11 @@ _intelligent_web_scraper() {
   )
 
   config_keys=(
-    'provider:AI provider (claude, chatgpt, gemini)'
+    'provider:AI provider (claude, chatgpt, antigravity)'
     'model:model tier (fast, strong) or explicit model name'
     'claude_bin:Claude CLI binary name or path'
     'codex_bin:Codex CLI binary name or path'
+    'agy_bin:Antigravity CLI binary name or path'
     'llm_timeout_s:AI request timeout in seconds (5-3600)'
     'delay_s:delay between page requests in seconds (0-60)'
     'http_timeout_s:HTTP request timeout in seconds (1-300)'
@@ -56,7 +57,7 @@ _intelligent_web_scraper() {
   formats=('csv:Comma-separated values' 'json:JSON array' 'xlsx:Excel workbook')
   match_modes=('llm:exact match first then AI fallback' 'exact:exact column names only, no LLM')
   model_tiers=('fast:fast model tier' 'strong:strong model tier')
-  providers=('claude:Claude CLI subscription' 'chatgpt:Codex CLI subscription' 'gemini:Gemini API key')
+  providers=('claude:Claude CLI subscription' 'chatgpt:Codex CLI subscription' 'antigravity:Antigravity CLI Google Pro pool')
 
   local cur="${words[CURRENT]}"
   local prev="${words[CURRENT-1]}"

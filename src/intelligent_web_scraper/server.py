@@ -142,11 +142,8 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
             raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="Body must be a JSON object")
-        updates = body.get("values") if isinstance(body.get("values"), dict) else {
-            k: v for k, v in body.items() if k != "gemini_api_key"
-        }
-        api_key = body.get("gemini_api_key")
-        errors = config.save_settings(updates, gemini_api_key=api_key)
+        updates = body.get("values") if isinstance(body.get("values"), dict) else body
+        errors = config.save_settings(updates)
         if errors:
             raise HTTPException(status_code=400, detail="; ".join(errors))
         invalidate_llm_status_cache()

@@ -83,8 +83,9 @@ def test_the_chosen_ai_decides_which_cli_is_offered(box):
     assert any(c.startswith("curl") and "chatgpt.com/codex/install.sh" in c for c in calls), calls
     assert "Codex CLI" in proc.stdout and "claude.ai" not in " ".join(calls)
     box["log"].unlink()
-    proc, calls = run_extras(box, env_extra=auto, provider="gemini")    # an API key, no CLI
-    assert proc.returncode == 0 and calls == []
+    proc, calls = run_extras(box, env_extra=auto, provider="antigravity")
+    assert any(c.startswith("curl") and "antigravity.google/cli/install.sh" in c for c in calls), calls
+    assert "Antigravity CLI" in proc.stdout and "claude.ai" not in " ".join(calls)
 
 
 def test_nothing_is_installed_without_a_person_to_ask(box):

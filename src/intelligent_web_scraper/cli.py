@@ -23,12 +23,10 @@ from .config import (
     _atomic_write_json,
     _settings_file,
     data_dir,
-    gemini_key,
     get_settings,
     load_stored_settings,
     save_settings,
     settings_payload,
-    store_gemini_key,
     store_provider,
     stored_provider,
 )
@@ -525,9 +523,9 @@ def _interactive() -> bool:
 
 def _choose_provider() -> str:
     print("Which AI should IntelligentWebScraper (and JobFinder) use?")
-    print("  1. Claude   (Claude CLI, your Claude subscription)")
-    print("  2. ChatGPT  (Codex CLI, your ChatGPT subscription)")
-    print("  3. Gemini   (Gemini API, a free key from https://aistudio.google.com/apikey)")
+    print("  1. Claude       (Claude CLI, your Claude subscription)")
+    print("  2. ChatGPT      (Codex CLI, your ChatGPT subscription)")
+    print("  3. Antigravity  (Antigravity CLI `agy`, your Google AI Pro / Antigravity pool)")
     while True:
         try:
             answer = input("Choose 1, 2 or 3: ").strip().lower()
@@ -552,7 +550,7 @@ def cmd_provider(args: argparse.Namespace) -> int:
         name = _choose_provider()
     if not name:
         print(f"AI: {PROVIDERS[stored]['label'] if stored else 'none chosen yet'}. "
-              "Choose one with: intelligent-web-scraper provider claude|chatgpt|gemini")
+              "Choose one with: intelligent-web-scraper provider claude|chatgpt|antigravity")
         return 0 if args.setup else 1
     if name not in PROVIDERS:
         print(f"Unknown AI '{name}': choose one of {', '.join(PROVIDERS)}", file=sys.stderr)
@@ -560,16 +558,6 @@ def cmd_provider(args: argparse.Namespace) -> int:
     store_provider(name)
     p = PROVIDERS[name]
     print(f"AI: {p['label']} (models: {p['fast']} for quick tasks, {p['strong']} for the rest).")
-    if name == "gemini" and not gemini_key():
-        if _interactive():
-            import getpass  # noqa: PLC0415
-
-            key = getpass.getpass("Paste your Gemini API key (https://aistudio.google.com/apikey; hidden): ").strip()
-            if key:
-                store_gemini_key(key)
-                print(f"Saved it in {data_dir() / '.env'} (only your user account can read it).")
-        if not gemini_key():
-            print("No Gemini API key yet: run this again, or set the GEMINI_API_KEY environment variable.")
     return 0
 
 
@@ -620,7 +608,7 @@ Local web scraper for job offers, deals, and structured tables. Running with no 
   history [list|show] [job-id]   list recent scrape jobs or inspect a job log
   export <job-id> [--format csv|json|xlsx] [-o FILE]
                                  re-export items from a past scrape job without re-scraping
-  provider [claude|chatgpt|gemini]
+  provider [claude|chatgpt|antigravity]
                                  show or choose the AI provider used for schema generation
   setup                          download Chromium for the headless browser tier
   doctor                         check AI provider, Chromium browser tier, and update status
@@ -740,8 +728,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("setup", help="Download Chromium for the browser tier").set_defaults(func=cmd_setup)
     sub.add_parser("doctor", help="Check the installation").set_defaults(func=cmd_doctor)
 
-    provider = sub.add_parser("provider", help="Choose the AI: claude, chatgpt or gemini (asks when not given)")
-    provider.add_argument("name", nargs="?", help="claude, chatgpt or gemini")
+    provider = sub.add_parser("provider", help="Choose the AI: claude, chatgpt or antigravity (asks when not given)")
+    provider.add_argument("name", nargs="?", help="claude, chatgpt or antigravity")
     provider.add_argument("--show", action="store_true", help="Print the chosen one ('' if none)")
     provider.add_argument("--setup", action="store_true", help=argparse.SUPPRESS)   # installers
     provider.set_defaults(func=cmd_provider)

@@ -8,7 +8,7 @@ Register-ArgumentCompleter -Native -CommandName @('intelligent-web-scraper', 'in
     )
     $configActions = @('list', 'get', 'set', 'reset')
     $configKeys = @(
-        'provider', 'model', 'claude_bin', 'codex_bin', 'llm_timeout_s',
+        'provider', 'model', 'claude_bin', 'codex_bin', 'agy_bin', 'llm_timeout_s',
         'delay_s', 'http_timeout_s', 'scroll_pause_ms', 'user_agent', 'sample_chars'
     )
     $flagsByCmd = @{
@@ -50,7 +50,7 @@ Register-ArgumentCompleter -Native -CommandName @('intelligent-web-scraper', 'in
             'config' {
                 if ($argIdx -eq 2) { $candidates = $configActions }
                 elseif ($argIdx -eq 3 -and $tokens[2] -in 'get', 'set', 'reset') { $candidates = $configKeys }
-                elseif ($argIdx -eq 4 -and $tokens[2] -eq 'set' -and $tokens[3] -eq 'provider') { $candidates = @('claude', 'chatgpt', 'gemini') }
+                elseif ($argIdx -eq 4 -and $tokens[2] -eq 'set' -and $tokens[3] -eq 'provider') { $candidates = @('claude', 'chatgpt', 'antigravity') }
                 elseif ($argIdx -eq 4 -and $tokens[2] -eq 'set' -and $tokens[3] -eq 'model') { $candidates = @('fast', 'strong') }
             }
             'schemas' {
@@ -60,7 +60,7 @@ Register-ArgumentCompleter -Native -CommandName @('intelligent-web-scraper', 'in
                 if ($argIdx -eq 2) { $candidates = @('list', 'show') }
             }
             'provider' {
-                if ($argIdx -eq 2) { $candidates = @('claude', 'chatgpt', 'gemini') }
+                if ($argIdx -eq 2) { $candidates = @('claude', 'chatgpt', 'antigravity') }
             }
             'completion' {
                 if ($argIdx -eq 2) { $candidates = @('zsh', 'bash', 'pwsh') }

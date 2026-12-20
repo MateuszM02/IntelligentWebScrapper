@@ -104,15 +104,15 @@ def test_cli_doctor_runs(fake_claude, capsys):
 def test_cli_provider_is_stored_and_kept_by_installers(monkeypatch, capsys):
     monkeypatch.delenv("INTELLIGENT_WEB_SCRAPER_PROVIDER", raising=False)
     assert main(["provider", "--show"]) == 0 and capsys.readouterr().out.strip() == ""
-    assert main(["provider", "mistral"]) == 2
+    assert main(["provider", "gemini"]) == 2
     assert main(["provider", "chatgpt"]) == 0
     assert get_settings().provider == "chatgpt"
-    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_PROVIDER", "gemini")
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_PROVIDER", "antigravity")
     assert main(["provider", "--setup"]) == 0                    # the installer's environment variable wins
     monkeypatch.delenv("INTELLIGENT_WEB_SCRAPER_PROVIDER")
     capsys.readouterr()
     assert main(["provider", "--setup"]) == 0                    # a later reinstall keeps it
-    assert "Gemini" in capsys.readouterr().out and get_settings().provider == "gemini"
+    assert "Antigravity" in capsys.readouterr().out and get_settings().provider == "antigravity"
     import intelligent_web_scraper.cli as cli  # noqa: PLC0415
 
     answers = iter(["openai", "2"])                               # a person picks from the list

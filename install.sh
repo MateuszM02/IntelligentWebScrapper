@@ -8,11 +8,11 @@
 #
 # Installs uv (if missing), then IntelligentWebScraper into its own isolated Python environment,
 # then downloads Chromium for JavaScript-heavy sites. Then it asks which AI to use (Claude, ChatGPT
-# or Gemini), and offers to install Git and that AI's CLI if they are missing, and to log in.
+# or Antigravity), and offers to install Git and that AI's CLI if they are missing, and to log in.
 # Safe to re-run to update (git pull first). uninstall.sh removes it all again.
 #
 # Environment variables:
-#   INTELLIGENT_WEB_SCRAPER_PROVIDER             claude, chatgpt or gemini: use it without asking
+#   INTELLIGENT_WEB_SCRAPER_PROVIDER             claude, chatgpt or antigravity: use it without asking
 #   INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER=1       skip the Chromium download
 #   INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL=1       install Git / the AI's CLI without asking
 #   INTELLIGENT_WEB_SCRAPER_NO_EXTRAS=1          never offer Git / the AI's CLI
@@ -58,12 +58,13 @@ install_git() {
   fi
 }
 
-# The CLI of the chosen AI ($1: claude or chatgpt; Gemini needs none, only an API key): sets
+# The CLI of the chosen AI ($1: claude, chatgpt or antigravity): sets
 # cli, name, install (its official install command) and login.
 pick_cli() {
   case "$1" in
     claude) cli=claude name="Claude CLI" install="curl -fsSL https://claude.ai/install.sh | bash" login="claude auth login" ;;
     chatgpt) cli=codex name="Codex CLI" install="curl -fsSL https://chatgpt.com/codex/install.sh | sh" login="codex login" ;;
+    antigravity) cli=agy name="Antigravity CLI" install="curl -fsSL https://antigravity.google/cli/install.sh | bash" login="agy login" ;;
     *) return 1 ;;
   esac
 }
@@ -76,6 +77,7 @@ install_cli() {
 
 cli_logged_in() {
   if [ "$cli" = codex ]; then codex login status >/dev/null 2>&1; return; fi
+  if [ "$cli" = agy ]; then agy login --status >/dev/null 2>&1; return; fi
   out="$(claude auth status 2>/dev/null || true)"
   case "$out" in *'"loggedIn": true'*|*'"loggedIn":true'*) return 0 ;; esac
   return 1
@@ -87,7 +89,7 @@ choose_provider() {
   else intelligent-web-scraper provider --setup || true; fi
 }
 
-# $1: the chosen AI (claude, chatgpt or gemini).
+# $1: the chosen AI (claude, chatgpt or antigravity).
 offer_extras() {
   [ "${INTELLIGENT_WEB_SCRAPER_NO_EXTRAS:-0}" = "1" ] && return 0
   if ! have git; then
