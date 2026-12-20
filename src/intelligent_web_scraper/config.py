@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -42,17 +43,28 @@ def uploads_dir() -> Path:
 PROVIDERS = {
     "claude": {"label": "Claude", "fast": "haiku", "strong": "sonnet"},
     "chatgpt": {"label": "ChatGPT", "fast": "gpt-6-luna", "strong": "gpt-6.2-sol"},
-    "antigravity": {"label": "Antigravity", "fast": "gemini-helium-low", "strong": "gemini-4-hydrogen-high"},
+    "antigravity": {"label": "Antigravity", "fast": "gemini-4-hydrogen-low", "strong": "gemini-4-neon-high"},
 }
 TIERS = ("fast", "strong")
+_LEGACY_GEMINI_TIERS = {
+    "gemini-flash-latest": "fast",
+    "gemini-pro-latest": "strong",
+}
+_LEGACY_GEN_RE = re.compile(r"^gemini-(?:[123](?:[.-]|$))")
 
 
 def resolve_model(model: str, provider: str) -> str:
     """"fast" / "strong", or any provider's model of that tier (e.g. "haiku"), -> this provider's model.
-    Any other name is used as it is."""
+    Legacy Gemini <= gen 3 names are also upgraded to the active provider's tier; any other name is kept."""
     for tier in TIERS:
         if model == tier or model in (p[tier] for p in PROVIDERS.values()):
             return PROVIDERS[provider][tier]
+    low = model.strip().lower()
+    if low in _LEGACY_GEMINI_TIERS:
+        return PROVIDERS[provider][_LEGACY_GEMINI_TIERS[low]]
+    if _LEGACY_GEN_RE.match(low):
+        tier = "strong" if "pro" in low else "fast"
+        return PROVIDERS[provider][tier]
     return model
 
 

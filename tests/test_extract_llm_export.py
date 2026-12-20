@@ -219,8 +219,13 @@ def test_claude_gets_our_system_prompt_and_reports_usage(fake_claude):
 def test_models_follow_the_chosen_ai():
     from intelligent_web_scraper.config import resolve_model  # noqa: PLC0415
 
-    assert resolve_model("fast", "chatgpt") == "gpt-6-luna" and resolve_model("strong", "antigravity") == "gemini-4-hydrogen-high"
-    assert resolve_model("haiku", "antigravity") == "gemini-helium-low"      # an old setting keeps its tier
+    assert resolve_model("fast", "chatgpt") == "gpt-6-luna" and resolve_model("strong", "antigravity") == "gemini-4-neon-high"
+    assert resolve_model("haiku", "antigravity") == "gemini-4-hydrogen-low"      # an old setting keeps its tier
+    assert resolve_model("gemini-3-flash-preview", "antigravity") == "gemini-4-hydrogen-low"
+    assert resolve_model("gemini-3-pro-preview", "antigravity") == "gemini-4-neon-high"
+    assert resolve_model("gemini-flash-latest", "antigravity") == "gemini-4-hydrogen-low"
+    assert resolve_model("gemini-pro-latest", "antigravity") == "gemini-4-neon-high"
+    assert resolve_model("gemini-helium-low", "antigravity") == "gemini-helium-low"
     assert resolve_model("my-own-model", "claude") == "my-own-model"
 
 

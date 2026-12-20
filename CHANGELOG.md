@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.31.0
+- Updated default `antigravity` models to Gemini 4 (`fast`: `gemini-4-hydrogen-low`, `strong`: `gemini-4-neon-high`) and auto-upgraded legacy Gemini <= gen-3 model names in `resolve_model()`.
+
 ## 0.30.0
 - Fixed `agy` CLI invocation in `llm._antigravity` by removing unsupported `--mode default` / `"agentMode": "default"` so Antigravity requests succeed cleanly with `"toolPermission": "strict"`.
 

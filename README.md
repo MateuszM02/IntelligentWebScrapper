@@ -55,8 +55,8 @@ sh IntelligentWebScrapper/install.sh
 (The repo is private, so `git clone` asks you to sign in to GitHub the first time.)
 
 The AI writes the extraction recipe for each new site with its strong model:
-Claude `sonnet`, ChatGPT `gpt-6.2-sol`, Antigravity `gemini-4-hydrogen-high` (JobFinder also uses the fast ones:
-`haiku`, `gpt-6-luna`, `gemini-helium-low`). Without an AI, pages that already contain
+Claude `sonnet`, ChatGPT `gpt-6.2-sol`, Antigravity `gemini-4-neon-high` (JobFinder also uses the fast ones:
+`haiku`, `gpt-6-luna`, `gemini-4-hydrogen-low`). Without an AI, pages that already contain
 structured data (JSON-LD), JSON files, PDF tables and sites you have scraped before still work.
 
 ## Update
