@@ -142,12 +142,11 @@ def _antigravity(text: str, model: str, system: str, s: Settings) -> tuple[str, 
         folder = Path(tmp)
         settings_file = folder / "agy-settings.json"
         settings_file.write_text(
-            json.dumps({"agentMode": "default", "toolPermission": "strict", "notifications": False}),
+            json.dumps({"toolPermission": "strict", "notifications": False}),
             encoding="utf-8",
         )
         cmd = [
             exe,
-            "--mode", "default",
             "--disable-slash-commands",
             "--input-format", "stream-json",
             "--output-format", "stream-json",

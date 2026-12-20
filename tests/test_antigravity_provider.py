@@ -19,9 +19,15 @@ from pathlib import Path
 
 log_file = Path({str(log_file)!r})
 argv = sys.argv[1:]
+settings_payload = None
+if "--settings" in argv:
+    idx = argv.index("--settings")
+    if idx + 1 < len(argv):
+        settings_payload = json.loads(Path(argv[idx + 1]).read_text(encoding="utf-8"))
 with log_file.open("a", encoding="utf-8") as f:
     f.write(json.dumps({{
         "argv": argv,
+        "settings": settings_payload,
         "has_gemini_key": "GEMINI_API_KEY" in os.environ,
         "has_google_key": "GOOGLE_API_KEY" in os.environ,
         "cwd": os.getcwd(),
@@ -89,6 +95,8 @@ def test_antigravity_provider_executes_isolated_stream_json_and_strips_api_keys(
     assert "--input-format" in inv_info["argv"] and "stream-json" in inv_info["argv"]
     assert "--output-format" in inv_info["argv"]
     assert "--disable-slash-commands" in inv_info["argv"]
+    assert "--mode" not in inv_info["argv"]
+    assert inv_info["settings"] == {"toolPermission": "strict", "notifications": False}
     assert "--model" in inv_info["argv"] and used_model in inv_info["argv"]
     assert inv_info["has_gemini_key"] is False
     assert inv_info["has_google_key"] is False

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.30.0
+- Fixed `agy` CLI invocation in `llm._antigravity` by removing unsupported `--mode default` / `"agentMode": "default"` so Antigravity requests succeed cleanly with `"toolPermission": "strict"`.
+
 ## 0.29.0
 - Added `antigravity` AI provider using the official Antigravity CLI (`agy login`, `agy --input-format stream-json --output-format stream-json`) so Google AI Pro users draw from their Antigravity quota pool.
 - Removed the free-tier Gemini API key (`gemini` / `GEMINI_API_KEY`) provider option across installers, CLI, settings, web UI, completions, and tests.
