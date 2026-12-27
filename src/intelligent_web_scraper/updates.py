@@ -292,13 +292,34 @@ def _read_text_source(url_or_path: str, timeout: int = 20) -> str:
     return Path(url_or_path).read_text(encoding="utf-8", errors="replace")
 
 
-def _download_bytes_source(url_or_path: str, dst: Path, timeout: int = 60) -> None:
+MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
+
+
+def _download_bytes_source(
+    url_or_path: str,
+    dst: Path,
+    timeout: int = 60,
+    max_bytes: int = MAX_ARCHIVE_BYTES,
+) -> None:
     if re.match(r"^(?:https?|file)://", url_or_path, re.IGNORECASE):
         req = Request(url_or_path, headers={"User-Agent": "intelligent-web-scraper-updater"})
-        with urlopen(req, timeout=timeout) as resp:
-            dst.write_bytes(resp.read())
+        total = 0
+        try:
+            with urlopen(req, timeout=timeout) as resp, dst.open("wb") as out:
+                while chunk := resp.read(65536):
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError("Archive download exceeds maximum size limit")
+                    out.write(chunk)
+        except BaseException:
+            if dst.exists():
+                dst.unlink(missing_ok=True)
+            raise
         return
-    shutil.copy2(Path(url_or_path), dst)
+    src = Path(url_or_path)
+    if src.stat().st_size > max_bytes:
+        raise ValueError("Archive file exceeds maximum size limit")
+    shutil.copy2(src, dst)
 
 
 def _git_remote_branch(folder: Path) -> tuple[str, str]:
@@ -430,9 +451,6 @@ def _update_from_git(folder: Path, dry_run: bool, force: bool, emit: Callable[[s
     if behind == 0:
         return _git_handle_up_to_date(folder, remote, branch, head_sha, remote_sha, ahead, dirty, dry_run, force, emit)
     return _git_apply_incoming(folder, remote, branch, head_sha, remote_sha, ahead, behind, dirty, dry_run, force, emit)
-
-
-MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
 
 
 def _safe_extract_zip(zf: zipfile.ZipFile, dest: Path, max_bytes: int = MAX_ARCHIVE_BYTES) -> None:

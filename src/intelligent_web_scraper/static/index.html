@@ -273,7 +273,9 @@ function isUrl(v) { return typeof v === 'string' && /^https?:\/\//i.test(v) && !
 
 function renderTable() {
   const q = $('filter').value.trim().toLowerCase();
-  const renderKey = `${currentJob}:${rows.length}:${cols.join('\0')}:${sortCol || ''}:${sortAsc}:${q}`;
+  const firstRow = rows.length ? JSON.stringify(rows[0]).slice(0, 120) : '';
+  const lastRow = rows.length > 1 ? JSON.stringify(rows[rows.length - 1]).slice(0, 120) : '';
+  const renderKey = `${currentJob}:${rows.length}:${cols.join('\0')}:${sortCol || ''}:${sortAsc}:${q}:${firstRow}:${lastRow}`;
   if (renderKey === lastRenderedKey) return;
   lastRenderedKey = renderKey;
   let view = rows;
@@ -328,6 +330,7 @@ function showJob(job) {
     uPill.hidden = true;
   }
   if (rows.length) renderTable();
+  else lastRenderedKey = '';
   if (job.status === 'error') setStatus('Failed: ' + job.error, 'err');
   else if (job.status === 'done') setStatus('Done: ' + job.item_count + ' items.', 'ok');
   else setStatus('Working… ' + job.item_count + ' items so far', '');

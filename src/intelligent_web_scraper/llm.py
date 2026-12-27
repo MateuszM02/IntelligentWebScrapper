@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -245,16 +246,22 @@ def status(settings: Settings | None = None) -> tuple[bool, str]:
 
 
 
+_JSON_START_RE = re.compile(r"[\[{]")
+
+
 def extract_json_object(text: str) -> dict[str, Any]:
     """Pull the first JSON object out of a reply (tolerates code fences and chatter)."""
     decoder = json.JSONDecoder()
-    for start in (i for i, ch in enumerate(text) if ch == "{"):
+    pos = 0
+    while (start := text.find("{", pos)) != -1:
         try:
             obj, _ = decoder.raw_decode(text, start)
         except json.JSONDecodeError:
+            pos = start + 1
             continue
         if isinstance(obj, dict):
             return obj
+        pos = start + 1
     raise LLMError("The AI's reply did not contain a JSON object")
 
 
@@ -302,7 +309,8 @@ Rules:
 def extract_json_array(text: str) -> list[dict[str, Any]]:
     """Pull the first JSON array of objects out of a reply (or a {"records": [...]} wrapper)."""
     decoder = json.JSONDecoder()
-    for start in (i for i, ch in enumerate(text) if ch in "[{"):
+    for match in _JSON_START_RE.finditer(text):
+        start = match.start()
         try:
             value, _ = decoder.raw_decode(text, start)
         except json.JSONDecodeError:

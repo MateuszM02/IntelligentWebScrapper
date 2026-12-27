@@ -19,13 +19,16 @@ from .config import Settings, data_dir
 
 
 class FetchError(RuntimeError):
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(self, message: str, status: int | None = None, *, browser_may_help: bool | None = None) -> None:
         super().__init__(message)
         self.status = status
+        self._browser_may_help = browser_may_help
 
     @property
     def browser_may_help(self) -> bool:
         """Blocks and server hiccups can pass in a real browser; a 404 never will."""
+        if self._browser_may_help is not None:
+            return self._browser_may_help
         return self.status is None or self.status in (401, 403, 406, 429) or self.status >= 500
 
 

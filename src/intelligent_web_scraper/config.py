@@ -310,8 +310,10 @@ def save_preset(name: str, preset: dict[str, Any]) -> list[str]:
         clean_url, url_err = _validate_text("url", raw_url, max_len=2000, allow_empty=True)
         if url_err:
             return [url_err]
-    fields = preset.get("fields") or []
-    exclude = preset.get("exclude") or []
+    raw_fields = preset.get("fields")
+    raw_exclude = preset.get("exclude")
+    fields = [] if raw_fields is None else raw_fields
+    exclude = [] if raw_exclude is None else raw_exclude
     clean_fields: list[str] = []
     clean_exclude: list[str] = []
     for label, items, target in (("fields", fields, clean_fields), ("exclude", exclude, clean_exclude)):
@@ -363,6 +365,8 @@ def delete_preset(name: str) -> bool:
 
 
 def _parse_int(raw: Any, default: int, minimum: int = 1) -> int:
+    if isinstance(raw, bool):
+        return default
     try:
         val = int(raw)
         return val if val >= minimum else default
@@ -371,6 +375,8 @@ def _parse_int(raw: Any, default: int, minimum: int = 1) -> int:
 
 
 def _parse_float(raw: Any, default: float, minimum: float = 0.0) -> float:
+    if isinstance(raw, bool):
+        return default
     try:
         val = float(raw)
         return val if val >= minimum else default
@@ -378,22 +384,34 @@ def _parse_float(raw: Any, default: float, minimum: float = 0.0) -> float:
         return default
 
 
+def _parse_str(env_val: str | None, saved_val: Any, default: str) -> str:
+    if isinstance(env_val, str) and env_val.strip():
+        return env_val.strip()
+    if isinstance(saved_val, str) and saved_val.strip():
+        return saved_val.strip()
+    return default
+
+
+def _pick_num(env_val: str | None, saved_val: Any) -> Any:
+    return env_val if env_val not in (None, "") else saved_val
+
+
 def get_settings() -> Settings:
     """Read settings: explicit environment variables override saved settings.json, which overrides defaults."""
     env = os.environ.get
     saved = load_stored_settings()
-    provider_raw = env("INTELLIGENT_WEB_SCRAPER_PROVIDER") or saved.get("provider") or ""
-    provider = provider_raw if isinstance(provider_raw, str) and provider_raw in PROVIDERS else ""
+    provider_raw = _parse_str(env("INTELLIGENT_WEB_SCRAPER_PROVIDER"), saved.get("provider"), "")
+    provider = provider_raw if provider_raw in PROVIDERS else ""
     return Settings(
         provider=provider,
-        model=(env("INTELLIGENT_WEB_SCRAPER_MODEL") or saved.get("model") or "strong").strip() or "strong",
-        claude_bin=(env("INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN") or saved.get("claude_bin") or "claude").strip() or "claude",
-        codex_bin=(env("INTELLIGENT_WEB_SCRAPER_CODEX_BIN") or saved.get("codex_bin") or "codex").strip() or "codex",
-        agy_bin=(env("INTELLIGENT_WEB_SCRAPER_AGY_BIN") or saved.get("agy_bin") or "agy").strip() or "agy",
-        llm_timeout_s=_parse_int(env("INTELLIGENT_WEB_SCRAPER_LLM_TIMEOUT") or saved.get("llm_timeout_s"), 300, minimum=1),
-        delay_s=_parse_float(env("INTELLIGENT_WEB_SCRAPER_DELAY") or saved.get("delay_s"), 1.5, minimum=0.0),
-        http_timeout_s=_parse_float(env("INTELLIGENT_WEB_SCRAPER_HTTP_TIMEOUT") or saved.get("http_timeout_s"), 30.0, minimum=1.0),
-        scroll_pause_ms=_parse_int(env("INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS") or saved.get("scroll_pause_ms"), 1200, minimum=0),
-        user_agent=(env("INTELLIGENT_WEB_SCRAPER_UA") or saved.get("user_agent") or DEFAULT_UA).strip() or DEFAULT_UA,
-        sample_chars=_parse_int(env("INTELLIGENT_WEB_SCRAPER_SAMPLE_CHARS") or saved.get("sample_chars"), 60_000, minimum=1000),
+        model=_parse_str(env("INTELLIGENT_WEB_SCRAPER_MODEL"), saved.get("model"), "strong"),
+        claude_bin=_parse_str(env("INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN"), saved.get("claude_bin"), "claude"),
+        codex_bin=_parse_str(env("INTELLIGENT_WEB_SCRAPER_CODEX_BIN"), saved.get("codex_bin"), "codex"),
+        agy_bin=_parse_str(env("INTELLIGENT_WEB_SCRAPER_AGY_BIN"), saved.get("agy_bin"), "agy"),
+        llm_timeout_s=_parse_int(_pick_num(env("INTELLIGENT_WEB_SCRAPER_LLM_TIMEOUT"), saved.get("llm_timeout_s")), 300, minimum=1),
+        delay_s=_parse_float(_pick_num(env("INTELLIGENT_WEB_SCRAPER_DELAY"), saved.get("delay_s")), 1.5, minimum=0.0),
+        http_timeout_s=_parse_float(_pick_num(env("INTELLIGENT_WEB_SCRAPER_HTTP_TIMEOUT"), saved.get("http_timeout_s")), 30.0, minimum=1.0),
+        scroll_pause_ms=_parse_int(_pick_num(env("INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS"), saved.get("scroll_pause_ms")), 1200, minimum=0),
+        user_agent=_parse_str(env("INTELLIGENT_WEB_SCRAPER_UA"), saved.get("user_agent"), DEFAULT_UA),
+        sample_chars=_parse_int(_pick_num(env("INTELLIGENT_WEB_SCRAPER_SAMPLE_CHARS"), saved.get("sample_chars")), 60_000, minimum=1000),
     )

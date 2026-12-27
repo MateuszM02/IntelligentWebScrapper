@@ -1,6 +1,7 @@
 """Local web server: JSON API plus the single-page UI. Binds to 127.0.0.1 only."""
 from __future__ import annotations
 
+import importlib.util
 import re
 import shutil
 import threading
@@ -116,9 +117,7 @@ def _browser_status_cached(ttl_s: float = 120.0) -> dict[str, Any]:
 
 
 def _browser_status() -> dict[str, Any]:
-    try:
-        import crawl4ai  # noqa: F401
-    except ImportError:
+    if importlib.util.find_spec("crawl4ai") is None:
         return {"ok": False, "detail": "crawl4ai is not installed"}
     try:
         from playwright.sync_api import sync_playwright
@@ -264,7 +263,7 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
                     if size > MAX_UPLOAD_BYTES:
                         raise HTTPException(status_code=413, detail="File is larger than 100 MB")
                     out.write(chunk)
-        except Exception:
+        except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
             raise
         if size == 0:
