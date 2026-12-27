@@ -263,6 +263,7 @@ Click **Settings** in the localhost web UI (`intelligent-web-scraper` or `intell
 | `INTELLIGENT_WEB_SCRAPER_DELAY` | `1.5` | Seconds between page requests |
 | `INTELLIGENT_WEB_SCRAPER_HTTP_TIMEOUT` | `30` | Seconds for one HTTP page request |
 | `INTELLIGENT_WEB_SCRAPER_SAMPLE_CHARS` | `60000` | Max trimmed HTML chars sent to AI for schema generation |
+| `INTELLIGENT_WEB_SCRAPER_UA` | Chrome-like UA | `User-Agent` header sent on HTTP and `robots.txt` requests |
 | `INTELLIGENT_WEB_SCRAPER_HOME` | OS app-data | Where the database and settings live |
 | `INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS` | `1200` | Wait after each click / scroll for new items to appear |
 | `INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER` | unset | `1` = installer skips the Chromium download |

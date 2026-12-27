@@ -2,15 +2,19 @@
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+from test_pipeline import run
 
+# isort: split
 from intelligent_web_scraper import server
-from intelligent_web_scraper.collect import Collector, ScrapeOptions, match_columns_deterministically
+from intelligent_web_scraper.collect import (
+    Collector,
+    ScrapeOptions,
+    match_columns_deterministically,
+)
 from intelligent_web_scraper.config import get_settings
 from intelligent_web_scraper.extract import Extractor
 from intelligent_web_scraper.fetch import Page
 from intelligent_web_scraper.pipeline import Pipeline
-
-from test_pipeline import run
 
 
 def test_deterministic_column_matcher_handles_case_and_separators_with_zero_llm():
@@ -133,7 +137,7 @@ def test_presets_api_crud(db, monkeypatch, tmp_path):
 
 
 def test_htmltrim_strips_base64_data_uris_media_tags_and_empty_attrs():
-    from intelligent_web_scraper.htmltrim import trim_html  # noqa: PLC0415
+    from intelligent_web_scraper.htmltrim import trim_html
 
     raw = (
         '<div class="   " id="">'

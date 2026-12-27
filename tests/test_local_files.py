@@ -4,18 +4,18 @@ import email.message
 import json
 
 import pytest
-
-from intelligent_web_scraper.sources import SourceError, resolve_source
-
 from conftest import listing_html
 from test_pipeline import run
 from test_server_cli import client, wait_done
 
+# isort: split
+from intelligent_web_scraper.sources import SourceError, resolve_source
+
 
 def make_pdf_table(path, rows):
+    from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle
-    from reportlab.lib import colors
 
     table = Table(rows)
     table.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, colors.black)]))
@@ -65,7 +65,7 @@ def test_saved_html_file_uses_claude_once_then_cache(db, fake_claude, tmp_path):
     assert fake_claude.calls == 1
     g = tmp_path / "again.html"
     g.write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
-    job2, items2 = run(db, str(g))                                       # same original site -> cached schema
+    _, items2 = run(db, str(g))                                       # same original site -> cached schema
     assert len(items2) == 4 and fake_claude.calls == 1
 
 

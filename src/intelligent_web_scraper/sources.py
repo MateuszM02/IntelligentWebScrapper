@@ -67,7 +67,7 @@ def resolve_source(text: str) -> Source:
     t = _clean(text or "")
     if not t:
         raise SourceError("Enter a web address or the path of a file or folder")
-    if re.match(r"^https?://", t, re.I):
+    if re.match(r"^https?://", t, re.IGNORECASE):
         return Source("web", _validated(t))
     if t.lower().startswith("file:"):
         path = _file_url_to_path(t)

@@ -6,11 +6,16 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 import inspect
-from typing import Any, Callable
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
-from .collect import FieldMatcher, match_columns_deterministically, normalize_column_name
+from .collect import (
+    FieldMatcher,
+    match_columns_deterministically,
+    normalize_column_name,
+)
 from .db import Database
 from .fetch import Page
 from .llm import LLMError

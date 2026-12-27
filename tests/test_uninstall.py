@@ -81,7 +81,7 @@ def unix_home(tmp_path):
 def run_sh(box, **env_extra):
     env = {"PATH": os.pathsep.join([str(box["fake"]), "/usr/bin", "/bin"]), "HOME": str(box["home"]), **env_extra}
     proc = subprocess.run(["/bin/sh", str(SH)], env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                          text=True, timeout=60, start_new_session=True)    # no terminal: nobody to ask
+                          text=True, timeout=60, start_new_session=True, check=False)    # no terminal: nobody to ask
     return proc, _calls(box["log"])
 
 
@@ -210,7 +210,7 @@ $global:saved | ConvertTo-Json | Set-Content -LiteralPath '{saved}'
                 "USERPROFILE": str(box["home"]), "LOCALAPPDATA": str(box["local"]),
                 "INTELLIGENT_WEB_SCRAPER_UNINSTALL_SOURCE_ONLY": "1", **env_extra})
     proc = subprocess.run([PS, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], env=env,
-                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180, check=False)
     return proc, _calls(box["log"]), json.loads(saved.read_text(encoding="utf-8-sig"))
 
 

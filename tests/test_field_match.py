@@ -3,15 +3,15 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+from test_pipeline import run
 
+# isort: split
 from intelligent_web_scraper import llm
 from intelligent_web_scraper.cli import build_parser
 from intelligent_web_scraper.collect import Collector, ScrapeOptions
 from intelligent_web_scraper.config import get_settings
 from intelligent_web_scraper.pipeline import Pipeline
 from intelligent_web_scraper.server import create_app
-
-from test_pipeline import run
 
 
 def logs(job):
@@ -121,7 +121,7 @@ def test_api_and_ui_offer_both_modes(db):
 
 
 def test_cli_field_match_option():
-    parse = lambda *a: build_parser().parse_args(["scrape", "https://x.test", "-n", "5", *a])  # noqa: E731
+    parse = lambda *a: build_parser().parse_args(["scrape", "https://x.test", "-n", "5", *a])
     assert parse().field_match == "llm"
     assert parse("--field-match", "exact").field_match == "exact"
     with pytest.raises(SystemExit):

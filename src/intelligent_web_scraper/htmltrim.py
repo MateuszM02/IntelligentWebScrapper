@@ -8,7 +8,8 @@ from __future__ import annotations
 import re
 from collections import OrderedDict
 
-from lxml import etree, html as lxml_html
+from lxml import etree
+from lxml import html as lxml_html
 
 KEEP_ATTRS = {
     "id", "class", "href", "src", "itemprop", "itemtype", "itemscope", "datetime",
@@ -35,7 +36,7 @@ def _signature(el: etree._Element) -> tuple[str, str]:
 
 
 def _collapse_repeats(el: etree._Element) -> None:
-    groups: "OrderedDict[tuple[str, str], list[etree._Element]]" = OrderedDict()
+    groups: OrderedDict[tuple[str, str], list[etree._Element]] = OrderedDict()
     for child in el:
         if isinstance(child.tag, str):
             groups.setdefault(_signature(child), []).append(child)

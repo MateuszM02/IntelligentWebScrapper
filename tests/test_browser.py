@@ -6,8 +6,11 @@ import os
 
 import pytest
 
+# isort: split
 from intelligent_web_scraper.config import get_settings
-from intelligent_web_scraper.fetch import BrowserFetcher as RealBrowserFetcher  # before conftest swaps it
+from intelligent_web_scraper.fetch import (
+    BrowserFetcher as RealBrowserFetcher,  # before conftest swaps it
+)
 from intelligent_web_scraper.pipeline import Pipeline, ScrapeOptions
 from intelligent_web_scraper.server import _browser_status
 
@@ -48,8 +51,10 @@ def test_bot_check_opens_a_window_that_waits_for_the_person(db, site, fake_claud
 
 
 def test_bot_check_is_not_mistaken_for_a_page():
-    from intelligent_web_scraper.fetch import looks_like_bot_check
     from conftest import BOT_CHECK_PAGE, listing_html
+
+    # isort: split
+    from intelligent_web_scraper.fetch import looks_like_bot_check
 
     assert looks_like_bot_check(BOT_CHECK_PAGE)
     assert not looks_like_bot_check(listing_html("jobs", 1).replace("<main>", '<div class="g-recaptcha"></div><main>'))

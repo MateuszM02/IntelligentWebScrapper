@@ -7,12 +7,10 @@ import stat
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-import pytest
-
 import fake_show_more_sites
+import pytest
 
 GOOD_SCHEMA = {
     "item_selector": "div.job",
@@ -357,7 +355,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         HITS.append(self.path)
         parsed = urlparse(self.path)
         path = parsed.path

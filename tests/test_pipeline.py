@@ -1,11 +1,15 @@
 from __future__ import annotations
 
-from intelligent_web_scraper.config import get_settings
-from intelligent_web_scraper.fetch import BrowserUnavailable, FetchError, HttpFetcher, Page
-from intelligent_web_scraper.pipeline import Pipeline, ScrapeOptions
-
 from conftest import listing_html
 
+# isort: split
+from intelligent_web_scraper.config import get_settings
+from intelligent_web_scraper.fetch import (
+    BrowserUnavailable,
+    HttpFetcher,
+    Page,
+)
+from intelligent_web_scraper.pipeline import Pipeline, ScrapeOptions
 
 BIG = 1000          # record limit for tests that are about something else
 
@@ -100,6 +104,7 @@ def test_site_asking_to_slow_down_stops_the_job_and_keeps_its_records(db, site, 
 def test_robots_txt_is_checked_for_every_page_and_its_crawl_delay_kept(db, site, fake_claude, monkeypatch):
     from urllib.robotparser import RobotFileParser
 
+    # isort: split
     from intelligent_web_scraper import crawl
 
     rules = RobotFileParser()
@@ -202,7 +207,7 @@ def test_unexpected_crash_never_leaves_job_running(db, site, fake_claude):
 
 
 # ------------------------------------------------------------------ pagination (HTTP only)
-from conftest import HITS  # noqa: E402
+from conftest import HITS
 
 
 def test_numbered_pages_without_any_next_link_until_the_list_ends(db, site, fake_claude):
@@ -239,7 +244,7 @@ def test_page_parameter_is_guessed_when_site_shows_no_pagination(db, site, fake_
 
 
 def test_guessing_stops_quietly_when_there_is_nothing(db, site, fake_claude):
-    job, items = run(db, f"{site}/shell", max_pages=5)         # not a listing at all
+    job, _ = run(db, f"{site}/shell", max_pages=5)         # not a listing at all
     assert job["status"] == "error"
 
 

@@ -9,8 +9,6 @@ import sys
 import zipfile
 from pathlib import Path
 
-import pytest
-
 from intelligent_web_scraper import __version__, updates
 from intelligent_web_scraper.cli import COMPLETION_FILES, main
 from intelligent_web_scraper.config import get_settings
@@ -56,19 +54,19 @@ def test_completion_outputs_and_installer_roundtrip(tmp_path, capsys):
     bash = shutil.which("bash")
     if bash:
         r_bash = subprocess.run([bash, "-n", str(ROOT / "src" / "intelligent_web_scraper" / "completions" / "intelligent-web-scraper.bash")],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, check=False)
         assert r_bash.returncode == 0, r_bash.stderr
 
     zsh = shutil.which("zsh")
     if zsh:
         r_zsh = subprocess.run([zsh, "-n", str(ROOT / "src" / "intelligent_web_scraper" / "completions" / "_intelligent-web-scraper")],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, check=False)
         assert r_zsh.returncode == 0, r_zsh.stderr
 
     pwsh = shutil.which("pwsh")
     if pwsh:
         script = str(ROOT / "src" / "intelligent_web_scraper" / "completions" / "intelligent-web-scraper-completer.ps1")
-        r_ps = subprocess.run([pwsh, "-NoProfile", "-Command", f". '{script}'"], capture_output=True, text=True)
+        r_ps = subprocess.run([pwsh, "-NoProfile", "-Command", f". '{script}'"], capture_output=True, text=True, check=False)
         assert r_ps.returncode == 0, r_ps.stderr
 
     if sys.platform != "win32":

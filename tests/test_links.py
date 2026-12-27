@@ -4,13 +4,13 @@ from __future__ import annotations
 import json
 
 import pytest
+from conftest import GOOD_SCHEMA, listing_html
 from lxml import html as lxml_html
+from test_pipeline import run
 
+# isort: split
 from intelligent_web_scraper.links import item_link, with_offer_url
 from intelligent_web_scraper.schema import apply_schema, normalize_schema
-
-from conftest import GOOD_SCHEMA, listing_html
-from test_pipeline import run
 
 BASE = "https://shop.test/list?page=2"
 

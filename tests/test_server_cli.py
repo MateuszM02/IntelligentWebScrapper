@@ -4,9 +4,10 @@ import time
 
 from fastapi.testclient import TestClient
 
+# isort: split
 from intelligent_web_scraper.cli import main
-from intelligent_web_scraper.pipeline import Pipeline
 from intelligent_web_scraper.config import get_settings
+from intelligent_web_scraper.pipeline import Pipeline
 from intelligent_web_scraper.server import create_app
 
 
@@ -86,7 +87,7 @@ def test_cli_scrape_reports_failure(site, fake_claude, capsys):
 
 
 def test_cli_scrape_requires_a_record_count(site, capsys):
-    import pytest  # noqa: PLC0415
+    import pytest
 
     for args in ([], ["-n", "0"], ["-n", "lots"], ["-n", "5", "--max-pages", "0"]):
         with pytest.raises(SystemExit) as exc:
@@ -113,7 +114,7 @@ def test_cli_provider_is_stored_and_kept_by_installers(monkeypatch, capsys):
     capsys.readouterr()
     assert main(["provider", "--setup"]) == 0                    # a later reinstall keeps it
     assert "Antigravity" in capsys.readouterr().out and get_settings().provider == "antigravity"
-    import intelligent_web_scraper.cli as cli  # noqa: PLC0415
+    from intelligent_web_scraper import cli
 
     answers = iter(["openai", "2"])                               # a person picks from the list
     monkeypatch.setattr(cli, "_interactive", lambda: True)
@@ -122,8 +123,8 @@ def test_cli_provider_is_stored_and_kept_by_installers(monkeypatch, capsys):
 
 
 def test_cli_ask_answers_other_programs_in_json(fake_claude, monkeypatch, capsys):
-    import io  # noqa: PLC0415
-    import json  # noqa: PLC0415
+    import io
+    import json
 
     monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO('REQUESTED: ["pay", "żółw"]'.encode())))
     assert main(["ask", "--model", "fast", "--system", "Be brief."]) == 0
@@ -140,7 +141,7 @@ def test_cli_ask_answers_other_programs_in_json(fake_claude, monkeypatch, capsys
 
 
 def test_cli_help_lists_all_subcommands_and_flags(capsys):
-    import pytest  # noqa: PLC0415
+    import pytest
 
     with pytest.raises(SystemExit) as exc:
         main(["--help"])

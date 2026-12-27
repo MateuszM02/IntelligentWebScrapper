@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+# isort: split
 from intelligent_web_scraper import __version__, updates
 from intelligent_web_scraper.cli import main
 
@@ -123,7 +124,7 @@ def test_install_sh_rebuilds_unless_the_version_matches(tmp_path, installed, sou
     proc = subprocess.run(
         [str(bin_dir / "sh"), "-c", f'. "{ROOT / "install.sh"}"; install_intelligent_web_scraper "{src}"'],
         env={"PATH": str(bin_dir), "HOME": str(tmp_path), "INTELLIGENT_WEB_SCRAPER_INSTALL_SOURCE_ONLY": "1"},
-        capture_output=True, text=True, timeout=60,
+        capture_output=True, text=True, timeout=60, check=False,
     )
     assert proc.returncode == 0, proc.stderr
     call = log.read_text().strip()
@@ -143,7 +144,7 @@ def test_install_ps1_rebuilds_unless_the_version_matches(tmp_path, installed, so
         # only the fake uv / intelligent-web-scraper (and pwsh itself) on PATH
         env={**os.environ, "PATH": os.pathsep.join([str(bin_dir), str(Path(PWSH).parent)]), "INTELLIGENT_WEB_SCRAPER_INSTALL_SOURCE_ONLY": "1",
              "USERPROFILE": str(tmp_path), "LOCALAPPDATA": str(tmp_path)},     # always set on Windows
-        capture_output=True, text=True, timeout=120,
+        capture_output=True, text=True, timeout=120, check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     call = log.read_text().strip()

@@ -7,17 +7,27 @@ import re
 from pathlib import Path
 
 import pytest
+from conftest import GOOD_SCHEMA, JSONLD_PAGE, listing_html
 from lxml import html as lxml_html
 
+# isort: split
 from intelligent_web_scraper import llm
 from intelligent_web_scraper.export import to_csv, to_json, to_xlsx
-from intelligent_web_scraper.fetch import host_key, looks_like_js_shell, validate_url, FetchError
+from intelligent_web_scraper.fetch import (
+    FetchError,
+    host_key,
+    looks_like_js_shell,
+    validate_url,
+)
 from intelligent_web_scraper.htmltrim import trim_html
 from intelligent_web_scraper.pagination import explicit_next
-from intelligent_web_scraper.schema import SchemaError, apply_schema, normalize_schema, quality
+from intelligent_web_scraper.schema import (
+    SchemaError,
+    apply_schema,
+    normalize_schema,
+    quality,
+)
 from intelligent_web_scraper.structured import extract_structured
-
-from conftest import GOOD_SCHEMA, JSONLD_PAGE, listing_html
 
 
 # ---------------------------------------------------------------- structured
@@ -61,7 +71,7 @@ def test_embedded_json_skips_untitled_filter_lists():
     assert source == "embedded-json"
     assert [r["jobTitle"] for r in rows] == ["Senior Java Developer", "Python Engineer", "QA Automation Engineer"]
     assert rows[0]["companyName"] == "ACME" and rows[0]["jobOfferUrl"] == "/offer/101/senior-java-developer"
-    filters_only = re.sub(r',\s*"offers-search:it".*\}\}</script>', "}</script>", page, flags=re.S)
+    filters_only = re.sub(r',\s*"offers-search:it".*\}\}</script>', "}</script>", page, flags=re.DOTALL)
     assert "Senior Java" not in filters_only and extract_structured(filters_only) == ([], "")
 
 
@@ -217,7 +227,7 @@ def test_claude_gets_our_system_prompt_and_reports_usage(fake_claude):
 
 
 def test_models_follow_the_chosen_ai():
-    from intelligent_web_scraper.config import resolve_model  # noqa: PLC0415
+    from intelligent_web_scraper.config import resolve_model
 
     assert resolve_model("fast", "chatgpt") == "gpt-6-luna" and resolve_model("strong", "antigravity") == "gemini-4-neon-high"
     assert resolve_model("haiku", "antigravity") == "gemini-4-hydrogen-low"      # an old setting keeps its tier
@@ -236,7 +246,7 @@ def test_no_ai_chosen_is_a_clear_error(monkeypatch):
 
 
 def test_codex_runs_without_shell_user_config_or_its_own_prompt(monkeypatch):
-    import subprocess  # noqa: PLC0415
+    import subprocess
 
     monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_PROVIDER", "chatgpt")
     monkeypatch.setattr(llm.shutil, "which", lambda name: "/bin/codex")

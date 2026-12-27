@@ -301,85 +301,98 @@ def _download_bytes_source(url_or_path: str, dst: Path, timeout: int = 60) -> No
     shutil.copy2(Path(url_or_path), dst)
 
 
-def _update_from_git(folder: Path, dry_run: bool, force: bool, emit: Callable[[str], None]) -> int:
-    ok_dirty, dirty_out = _git_proc(folder, "status", "--porcelain")
-    dirty = bool(dirty_out.strip()) if ok_dirty else False
-    if dirty and not force:
-        emit(f"ERROR: Local uncommitted changes found in {folder}. Commit or stash them first, or pass --force to overwrite.")
-        return 1
-
+def _git_remote_branch(folder: Path) -> tuple[str, str]:
     remote, branch = "origin", "main"
     ok_up, up_out = _git_proc(folder, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
     if ok_up and "/" in up_out:
-        remote, branch = up_out.split("/", 1)
-    else:
-        head_info = read_git_head_info(folder)
-        if head_info["branch"] and head_info["branch"] != "detached":
-            branch = head_info["branch"]
+        return tuple(up_out.split("/", 1))  # type: ignore[return-value]
+    head_info = read_git_head_info(folder)
+    if head_info["branch"] and head_info["branch"] != "detached":
+        branch = head_info["branch"]
+    return remote, branch
 
-    emit(f"update: checking {remote}/{branch} for updates...")
-    ok_ft, ft_err = _git_proc(folder, "fetch", "--quiet", remote, branch)
-    if not ok_ft:
-        emit(f"ERROR: Could not check for updates from {remote}/{branch}: {ft_err}")
-        return 1
 
-    _, head_sha = _git_proc(folder, "rev-parse", "--short", "HEAD")
-    _, remote_sha = _git_proc(folder, "rev-parse", "--short", "FETCH_HEAD")
-    ok_cnt, cnt_out = _git_proc(folder, "rev-list", "--left-right", "--count", "HEAD...FETCH_HEAD")
-    ahead, behind = 0, 0
-    m = re.match(r"^(\d+)\s+(\d+)$", cnt_out) if ok_cnt else None
-    if m:
-        ahead, behind = int(m.group(1)), int(m.group(2))
-
+def _git_handle_up_to_date(
+    folder: Path,
+    remote: str,
+    branch: str,
+    head_sha: str,
+    remote_sha: str,
+    ahead: int,
+    dirty: bool,
+    dry_run: bool,
+    force: bool,
+    emit: Callable[[str], None],
+) -> int:
     folder_ver = version_in((folder / VERSION_FILE).read_text(encoding="utf-8", errors="replace")) or __version__
     meta = read_install_metadata()
-
-    if behind == 0:
-        if ahead > 0 and not force:
-            emit(f"No need to update — already on newest version (v{folder_ver}, commit {head_sha}; {ahead} unpushed commit(s)).")
-            return 0
-        if force and (ahead > 0 or dirty):
-            if dry_run:
-                emit(f"dry-run: would reset {folder} to {remote}/{branch} ({remote_sha}) and reinstall.")
-                return 0
-            emit(f"update: resetting {folder} to {remote}/{branch} ({remote_sha}) (--force)...")
-            ok_rs, rs_err = _git_proc(folder, "reset", "--hard", "FETCH_HEAD")
-            if not ok_rs:
-                emit(f"ERROR: git reset failed: {rs_err}")
-                return 1
-            ok_inst, inst_out = run_platform_installer(folder)
-            if not ok_inst:
-                emit(f"ERROR: Reset succeeded, but installer failed:\n{inst_out}")
-                return 1
-            new_ver = version_in((folder / VERSION_FILE).read_text(encoding="utf-8", errors="replace")) or __version__
-            emit(f"Updated IntelligentWebScraper to v{new_ver} ({remote_sha}).")
-            _print_notes(folder, __version__, head_sha, new_ver, remote_sha, emit)
-            return 0
-
-        matches = (
-            folder_ver == __version__
-            and (not meta.get("commit") or meta.get("commit") == head_sha)
-            and (not meta.get("folder") or Path(meta["folder"]).resolve() == folder.resolve())
-        )
-        if not force and matches:
-            emit(f"No need to update — already on newest version (v{__version__}, commit {head_sha}).")
-            return 0
-        if dry_run:
-            emit(f"dry-run: repository is at v{folder_ver} ({head_sha}); would reinstall to refresh package & completions.")
-            return 0
-        emit(f"update: refreshing install from {folder} (v{folder_ver}, {head_sha})...")
-        ok_inst, inst_out = run_platform_installer(folder)
-        if not ok_inst:
-            emit(f"ERROR: Refreshing install failed:\n{inst_out}")
-            return 1
-        emit(f"Updated IntelligentWebScraper from v{__version__} to v{folder_ver} ({head_sha}).")
-        _print_notes(folder, __version__, meta.get("commit", ""), folder_ver, head_sha, emit)
+    if ahead > 0 and not force:
+        emit(f"No need to update — already on newest version (v{folder_ver}, commit {head_sha}; {ahead} unpushed commit(s)).")
         return 0
+    if force and (ahead > 0 or dirty):
+        if dry_run:
+            emit(f"dry-run: would reset {folder} to {remote}/{branch} ({remote_sha}) and reinstall.")
+            return 0
+        emit(f"update: resetting {folder} to {remote}/{branch} ({remote_sha}) (--force)...")
+        ok_rs, rs_err = _git_proc(folder, "reset", "--hard", "FETCH_HEAD")
+        if not ok_rs:
+            emit(f"ERROR: git reset failed: {rs_err}")
+            return 1
+        return _reinstall_after_git(folder, head_sha, remote_sha, emit, "Reset succeeded")
+    matches = (
+        folder_ver == __version__
+        and (not meta.get("commit") or meta.get("commit") == head_sha)
+        and (not meta.get("folder") or Path(meta["folder"]).resolve() == folder.resolve())
+    )
+    if not force and matches:
+        emit(f"No need to update — already on newest version (v{__version__}, commit {head_sha}).")
+        return 0
+    if dry_run:
+        emit(f"dry-run: repository is at v{folder_ver} ({head_sha}); would reinstall to refresh package & completions.")
+        return 0
+    emit(f"update: refreshing install from {folder} (v{folder_ver}, {head_sha})...")
+    ok_inst, inst_out = run_platform_installer(folder)
+    if not ok_inst:
+        emit(f"ERROR: Refreshing install failed:\n{inst_out}")
+        return 1
+    emit(f"Updated IntelligentWebScraper from v{__version__} to v{folder_ver} ({head_sha}).")
+    _print_notes(folder, __version__, meta.get("commit", ""), folder_ver, head_sha, emit)
+    return 0
 
+
+def _reinstall_after_git(
+    folder: Path,
+    old_sha: str,
+    new_sha: str,
+    emit: Callable[[str], None],
+    fail_prefix: str,
+) -> int:
+    new_ver = version_in((folder / VERSION_FILE).read_text(encoding="utf-8", errors="replace")) or __version__
+    ok_inst, inst_out = run_platform_installer(folder)
+    if not ok_inst:
+        emit(f"ERROR: {fail_prefix}, but installer failed:\n{inst_out}")
+        return 1
+    emit(f"Updated IntelligentWebScraper from v{__version__} ({old_sha}) to v{new_ver} ({new_sha}).")
+    _print_notes(folder, __version__, old_sha, new_ver, new_sha, emit)
+    return 0
+
+
+def _git_apply_incoming(
+    folder: Path,
+    remote: str,
+    branch: str,
+    head_sha: str,
+    remote_sha: str,
+    ahead: int,
+    behind: int,
+    dirty: bool,
+    dry_run: bool,
+    force: bool,
+    emit: Callable[[str], None],
+) -> int:
     if ahead > 0 and not force:
         emit(f"ERROR: Local branch diverged from {remote}/{branch} ({ahead} ahead, {behind} behind). Resolve with git or pass --force.")
         return 1
-
     _, incoming = _git_proc(folder, "log", "--format=  - %s (%h)", "HEAD..FETCH_HEAD")
     if dry_run:
         emit(f"dry-run: {behind} update(s) available ({head_sha} -> {remote_sha}):")
@@ -387,22 +400,36 @@ def _update_from_git(folder: Path, dry_run: bool, force: bool, emit: Callable[[s
             emit(incoming)
         emit("dry-run: would pull updates and re-run the installer (no files changed).")
         return 0
-
     emit(f"update: pulling {behind} update(s) ({head_sha} -> {remote_sha})...")
     pull_cmd = ("reset", "--hard", "FETCH_HEAD") if (force and (ahead > 0 or dirty)) else ("merge", "--ff-only", "FETCH_HEAD")
     ok_pull, pull_err = _git_proc(folder, *pull_cmd)
     if not ok_pull:
         emit(f"ERROR: Failed to apply git update: {pull_err}")
         return 1
-    new_ver = version_in((folder / VERSION_FILE).read_text(encoding="utf-8", errors="replace")) or __version__
     _, new_sha = _git_proc(folder, "rev-parse", "--short", "HEAD")
-    ok_inst, inst_out = run_platform_installer(folder)
-    if not ok_inst:
-        emit(f"ERROR: Pulled v{new_ver} ({new_sha}), but installer failed:\n{inst_out}")
+    return _reinstall_after_git(folder, head_sha, new_sha, emit, f"Pulled ({new_sha})")
+
+
+def _update_from_git(folder: Path, dry_run: bool, force: bool, emit: Callable[[str], None]) -> int:
+    ok_dirty, dirty_out = _git_proc(folder, "status", "--porcelain")
+    dirty = bool(dirty_out.strip()) if ok_dirty else False
+    if dirty and not force:
+        emit(f"ERROR: Local uncommitted changes found in {folder}. Commit or stash them first, or pass --force to overwrite.")
         return 1
-    emit(f"Updated IntelligentWebScraper from v{__version__} ({head_sha}) to v{new_ver} ({new_sha}).")
-    _print_notes(folder, __version__, head_sha, new_ver, new_sha, emit)
-    return 0
+    remote, branch = _git_remote_branch(folder)
+    emit(f"update: checking {remote}/{branch} for updates...")
+    ok_ft, ft_err = _git_proc(folder, "fetch", "--quiet", remote, branch)
+    if not ok_ft:
+        emit(f"ERROR: Could not check for updates from {remote}/{branch}: {ft_err}")
+        return 1
+    _, head_sha = _git_proc(folder, "rev-parse", "--short", "HEAD")
+    _, remote_sha = _git_proc(folder, "rev-parse", "--short", "FETCH_HEAD")
+    ok_cnt, cnt_out = _git_proc(folder, "rev-list", "--left-right", "--count", "HEAD...FETCH_HEAD")
+    m = re.match(r"^(\d+)\s+(\d+)$", cnt_out) if ok_cnt else None
+    ahead, behind = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+    if behind == 0:
+        return _git_handle_up_to_date(folder, remote, branch, head_sha, remote_sha, ahead, dirty, dry_run, force, emit)
+    return _git_apply_incoming(folder, remote, branch, head_sha, remote_sha, ahead, behind, dirty, dry_run, force, emit)
 
 
 def _safe_extract_zip(zf: zipfile.ZipFile, dest: Path) -> None:

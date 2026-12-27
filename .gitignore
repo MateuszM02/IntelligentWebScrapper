@@ -3,3 +3,6 @@ __pycache__/
 *.egg-info/
 .venv/
 .DS_Store
+.env
+.env.*
+.loop-state*.md
