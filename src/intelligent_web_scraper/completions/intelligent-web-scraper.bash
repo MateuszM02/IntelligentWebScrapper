@@ -1,9 +1,12 @@
 # Bash completion for intelligent-web-scraper and intelligentWebScraper
 _intelligent_web_scraper_complete() {
   local cur prev cmd
-  cur="${COMP_WORDS[COMP_CWORD]}"
-  prev="${COMP_WORDS[COMP_CWORD-1]}"
-  cmd="${COMP_WORDS[1]}"
+  cur="${COMP_WORDS[COMP_CWORD]:-}"
+  prev=""
+  if (( COMP_CWORD > 0 )); then
+    prev="${COMP_WORDS[COMP_CWORD-1]:-}"
+  fi
+  cmd="${COMP_WORDS[1]:-}"
 
   local commands="help version update serve scrape links config schemas history export provider setup doctor ask completion"
   local config_actions="list get set reset"

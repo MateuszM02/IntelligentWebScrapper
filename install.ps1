@@ -19,6 +19,7 @@
 #   INTELLIGENT_WEB_SCRAPER_LLM_INSTALL_CMD      replace the official install command of the AI's CLI
 
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $toolBin = Join-Path $env:USERPROFILE ".local\bin"
 
 function Test-Command($name) { [bool](Get-Command $name -ErrorAction SilentlyContinue) }
@@ -91,18 +92,29 @@ $llmClis = @{
 
 function Install-Cli($c) {
     if ($env:INTELLIGENT_WEB_SCRAPER_LLM_INSTALL_CMD) {
+        $global:LASTEXITCODE = 0
         Invoke-Expression $env:INTELLIGENT_WEB_SCRAPER_LLM_INSTALL_CMD
+        if ($LASTEXITCODE -ne 0) { throw "The $($c.Name) installer exited with code $LASTEXITCODE" }
         return
     }
-    powershell -ExecutionPolicy Bypass -NoProfile -Command $c.Install
+    $tlsCmd = "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; " + $c.Install
+    powershell -ExecutionPolicy Bypass -NoProfile -Command $tlsCmd
     if ($LASTEXITCODE -ne 0) { throw "The $($c.Name) installer exited with code $LASTEXITCODE" }
 }
 
 function Test-CliLoggedIn($c) {
-    if ($c.Cli -eq "codex") { codex login status *> $null; return $LASTEXITCODE -eq 0 }
-    if ($c.Cli -eq "agy") { agy login --status *> $null; return $LASTEXITCODE -eq 0 }
-    try { $out = (claude auth status 2>$null) -join "" } catch { return $false }
-    return [bool]($out -match '"loggedIn"\s*:\s*true')
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        if ($c.Cli -eq "codex") { codex login status *> $null; return $LASTEXITCODE -eq 0 }
+        if ($c.Cli -eq "agy") { agy login --status *> $null; return $LASTEXITCODE -eq 0 }
+        $out = (claude auth status 2>$null) -join ""
+        return [bool]($out -match '"loggedIn"\s*:\s*true')
+    } catch {
+        return $false
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
 }
 
 # $provider: the chosen AI (claude, chatgpt or antigravity).
@@ -127,7 +139,12 @@ function Invoke-Extras([string]$provider) {
         if (Confirm-Step "Install the $($c.Name) now?") {
             try { Install-Cli $c } catch { Write-Warning "$($c.Name) install failed: $_ . Try: $($c.Install)" }
             Update-SessionPath
-            if (Test-Command $c.Cli) { Write-Host "$($c.Name) installed: $(& $c.Cli --version 2>$null)" }
+            if (Test-Command $c.Cli) {
+                $prevEap = $ErrorActionPreference
+                $ErrorActionPreference = "Continue"
+                try { $ver = (& $c.Cli --version 2>$null) -join " " } catch { $ver = "ok" } finally { $ErrorActionPreference = $prevEap }
+                Write-Host "$($c.Name) installed: $ver"
+            }
         } else {
             Write-Host "Skipped. Install later with: $($c.Install)"
         }
@@ -138,7 +155,11 @@ function Invoke-Extras([string]$provider) {
         if ($env:INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL -eq "1") {
             Write-Host "Run '$($c.Login)' (it opens your browser) before your first scrape of a new site."
         } elseif (Confirm-Step "Log in now? (opens your browser)") {
-            try { Invoke-Expression $c.Login } catch { Write-Warning "Login did not finish. Run '$($c.Login)' later." }
+            $global:LASTEXITCODE = 0
+            try {
+                Invoke-Expression $c.Login
+                if ($LASTEXITCODE -ne 0) { Write-Warning "Login did not finish. Run '$($c.Login)' later." }
+            } catch { Write-Warning "Login did not finish. Run '$($c.Login)' later." }
         } else {
             Write-Host "Skipped. Run '$($c.Login)' before your first scrape of a new site."
         }
@@ -153,7 +174,15 @@ function Get-SourceVersion([string]$dir) {
 }
 function Get-InstalledVersion {
     if (-not (Test-Command intelligent-web-scraper)) { return "" }
-    $out = (& intelligent-web-scraper --version 2>$null | Out-String)
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $out = (& intelligent-web-scraper --version 2>$null | Out-String)
+    } catch {
+        return ""
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
     if ($out -match 'intelligent-web-scraper\s+(\S+)') { return $Matches[1] }
     return ""
 }
@@ -184,11 +213,13 @@ function Install-Completions([string]$dir) {
     Copy-Item -LiteralPath $src -Destination $dst -Force
 
     $docs = [Environment]::GetFolderPath("MyDocuments")
+    if (-not $docs) { return }
     $profiles = @(
         (Join-Path $docs "PowerShell\Microsoft.PowerShell_profile.ps1"),
         (Join-Path $docs "WindowsPowerShell\Microsoft.PowerShell_profile.ps1")
     )
-    $block = "`n# >>> intelligent-web-scraper completion >>>`nif (Test-Path -LiteralPath '$dst') { . '$dst' }`n# <<< intelligent-web-scraper completion <<<`n"
+    $dstEsc = $dst -replace "'", "''"
+    $block = "`n# >>> intelligent-web-scraper completion >>>`nif (Test-Path -LiteralPath '$dstEsc') { . '$dstEsc' }`n# <<< intelligent-web-scraper completion <<<`n"
     foreach ($prof in $profiles) {
         $pDir = Split-Path -Parent $prof
         if (-not (Test-Path -LiteralPath $pDir)) {
@@ -198,7 +229,7 @@ function Install-Completions([string]$dir) {
         $raw = if (Test-Path -LiteralPath $prof) { Get-Content -LiteralPath $prof -Raw -ErrorAction SilentlyContinue } else { "" }
         if ($null -eq $raw) { $raw = "" }
         $cleaned = [regex]::Replace($raw, "(?ms)\r?\n?# >>> intelligent-web-scraper completion >>>.*?# <<< intelligent-web-scraper completion <<<\r?\n?", "")
-        Set-Content -LiteralPath $prof -Value ($cleaned.TrimEnd() + $block) -Encoding UTF8
+        [IO.File]::WriteAllText($prof, ($cleaned.TrimEnd() + $block), [System.Text.UTF8Encoding]::new($false))
     }
 }
 
@@ -211,8 +242,8 @@ $newVer = Get-SourceVersion $here
 
 if (-not (Test-Command uv)) {
     Write-Host "Installing uv (Python package manager)..."
-    powershell -ExecutionPolicy ByPass -NoProfile -Command "irm https://astral.sh/uv/install.ps1 | iex"
-    $env:PATH = "$toolBin;$env:PATH"
+    powershell -ExecutionPolicy ByPass -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; irm https://astral.sh/uv/install.ps1 | iex"
+    Update-SessionPath
 }
 if (-not (Test-Command uv)) {
     throw "uv was installed but is not on PATH yet. Open a new terminal and run this script again."
@@ -223,13 +254,17 @@ uv tool update-shell | Out-Null
 $env:PATH = "$toolBin;$env:PATH"
 Install-Completions $here
 
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 try {
     $tdir = ((uv tool dir 2>$null) | Out-String).Trim()
     $appPy = if ($tdir) { Join-Path $tdir "intelligent-web-scraper\Scripts\python.exe" } else { "" }
     if ($appPy -and (Test-Path -LiteralPath $appPy)) {
         & $appPy -c "import sys; from pathlib import Path; from intelligent_web_scraper import updates; f = Path(sys.argv[1]); ov, nv = sys.argv[2], sys.argv[3]; m = updates.read_install_metadata(); updates.record_install_metadata(f, nv); ns = updates.parse_release_notes(f / 'CHANGELOG.md', ov, nv); print('What\'s new:') if ns else None; [print(f'  - {x}') for x in ns]" "$here" "$prevVer" "$newVer" 2>$null
     }
-} catch {}
+} catch {} finally {
+    $ErrorActionPreference = $prevEap
+}
 
 if ($env:INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER -ne "1") {
     intelligent-web-scraper setup

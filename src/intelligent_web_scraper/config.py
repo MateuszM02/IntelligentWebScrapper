@@ -144,12 +144,53 @@ ENV_MAP = {
 }
 
 
+def allowed_models(provider: str = "") -> tuple[str, ...]:
+    """Allowed model tier/name enum values for a provider (or all providers if unset)."""
+    if provider in PROVIDERS:
+        return tuple(dict.fromkeys(("strong", "fast", PROVIDERS[provider]["strong"], PROVIDERS[provider]["fast"])))
+    return tuple(dict.fromkeys((
+        "strong",
+        "fast",
+        *(p[t] for p in PROVIDERS.values() for t in ("strong", "fast")),
+    )))
+
+
+def _has_control_chars(value: str) -> bool:
+    return any(ord(c) < 32 or ord(c) == 127 for c in value)
+
+
+def _validate_text(
+    name: str,
+    val: Any,
+    *,
+    max_len: int,
+    allow_empty: bool = False,
+    forbid_shell: bool = False,
+) -> tuple[str, str | None]:
+    if not isinstance(val, str):
+        return "", f"{name} must be a string"
+    if _has_control_chars(val):
+        return "", f"{name} must not contain control characters"
+    cleaned = val.strip()
+    if not allow_empty and not cleaned:
+        return "", f"{name} must be a non-empty string"
+    if len(cleaned) > max_len:
+        return "", f"{name} must be at most {max_len} characters"
+    if forbid_shell and any(c in ";&|`$<>" for c in cleaned):
+        return "", f"{name} contains forbidden shell characters"
+    return cleaned, None
+
+
 def validate_settings_updates(updates: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Validate and coerce settings values for settings.json. Returns (cleaned, errors)."""
     if not isinstance(updates, dict):
         return {}, ["settings payload must be a JSON object"]
     cleaned: dict[str, Any] = {}
     errors: list[str] = []
+
+    unknown = sorted(set(updates) - set(ENV_MAP))
+    if unknown:
+        errors.append(f"unknown setting(s): {', '.join(unknown)}")
 
     if "provider" in updates:
         val = updates["provider"]
@@ -158,13 +199,32 @@ def validate_settings_updates(updates: dict[str, Any]) -> tuple[dict[str, Any], 
         else:
             cleaned["provider"] = val.strip()
 
-    for text_key in ("model", "claude_bin", "codex_bin", "agy_bin", "user_agent"):
-        if text_key in updates:
-            val = updates[text_key]
-            if not isinstance(val, str) or not val.strip():
-                errors.append(f"{text_key} must be a non-empty string")
+    if "model" in updates:
+        raw_model = updates["model"]
+        effective_provider = cleaned.get("provider") if "provider" in cleaned else stored_provider()
+        allowed = allowed_models(effective_provider)
+        val_clean, err = _validate_text("model", raw_model, max_len=100)
+        if err:
+            errors.append(err)
+        elif val_clean not in allowed:
+            errors.append(f"model must be one of: {', '.join(allowed)}")
+        else:
+            cleaned["model"] = val_clean
+
+    for bin_key in ("claude_bin", "codex_bin", "agy_bin"):
+        if bin_key in updates:
+            val_clean, err = _validate_text(bin_key, updates[bin_key], max_len=260, forbid_shell=True)
+            if err:
+                errors.append(err)
             else:
-                cleaned[text_key] = val.strip()
+                cleaned[bin_key] = val_clean
+
+    if "user_agent" in updates:
+        val_clean, err = _validate_text("user_agent", updates["user_agent"], max_len=500)
+        if err:
+            errors.append(err)
+        else:
+            cleaned["user_agent"] = val_clean
 
     int_bounds = {
         "llm_timeout_s": (5, 3600),
@@ -220,6 +280,7 @@ def settings_payload() -> dict[str, Any]:
         "saved": {k: saved[k] for k in ENV_MAP if k in saved},
         "env_overrides": env_overrides,
         "providers": PROVIDERS,
+        "allowed_models": {p: list(allowed_models(p)) for p in ("", *PROVIDERS)},
         "data_dir": str(data_dir()),
     }
 
@@ -237,17 +298,32 @@ def load_presets() -> dict[str, dict[str, Any]]:
 
 
 def save_preset(name: str, preset: dict[str, Any]) -> list[str]:
-    clean_name = (name or "").strip()
-    if not clean_name or len(clean_name) > 80:
-        return ["preset name must be 1-80 characters"]
+    clean_name, name_err = _validate_text("preset name", name, max_len=80)
+    if name_err:
+        return [name_err]
     if not isinstance(preset, dict):
         return ["preset must be an object"]
+    raw_url = preset.get("url")
+    if raw_url is None:
+        clean_url = ""
+    else:
+        clean_url, url_err = _validate_text("url", raw_url, max_len=2000, allow_empty=True)
+        if url_err:
+            return [url_err]
     fields = preset.get("fields") or []
     exclude = preset.get("exclude") or []
-    if not isinstance(fields, list) or not all(isinstance(x, str) for x in fields):
-        return ["fields must be a list of strings"]
-    if not isinstance(exclude, list) or not all(isinstance(x, str) for x in exclude):
-        return ["exclude must be a list of strings"]
+    clean_fields: list[str] = []
+    clean_exclude: list[str] = []
+    for label, items, target in (("fields", fields, clean_fields), ("exclude", exclude, clean_exclude)):
+        if not isinstance(items, list):
+            return [f"{label} must be a list of strings"]
+        if len(items) > 50:
+            return [f"{label} may contain at most 50 entries"]
+        for item in items:
+            cleaned_item, item_err = _validate_text("field name", item, max_len=100)
+            if item_err:
+                return [item_err]
+            target.append(cleaned_item)
     field_match = preset.get("field_match", "llm")
     if field_match not in ("llm", "exact"):
         return ["field_match must be 'llm' or 'exact'"]
@@ -264,11 +340,11 @@ def save_preset(name: str, preset: dict[str, Any]) -> list[str]:
 
     presets = load_presets()
     presets[clean_name] = {
-        "url": str(preset.get("url") or "").strip(),
+        "url": clean_url,
         "max_records": raw_records,
         "max_pages": raw_pages,
-        "fields": [f.strip() for f in fields if f.strip()],
-        "exclude": [f.strip() for f in exclude if f.strip()],
+        "fields": clean_fields,
+        "exclude": clean_exclude,
         "field_match": field_match,
         "respect_robots": bool(preset.get("respect_robots", True)),
         "force_browser": bool(preset.get("force_browser", False)),
@@ -313,6 +389,7 @@ def get_settings() -> Settings:
         model=(env("INTELLIGENT_WEB_SCRAPER_MODEL") or saved.get("model") or "strong").strip() or "strong",
         claude_bin=(env("INTELLIGENT_WEB_SCRAPER_CLAUDE_BIN") or saved.get("claude_bin") or "claude").strip() or "claude",
         codex_bin=(env("INTELLIGENT_WEB_SCRAPER_CODEX_BIN") or saved.get("codex_bin") or "codex").strip() or "codex",
+        agy_bin=(env("INTELLIGENT_WEB_SCRAPER_AGY_BIN") or saved.get("agy_bin") or "agy").strip() or "agy",
         llm_timeout_s=_parse_int(env("INTELLIGENT_WEB_SCRAPER_LLM_TIMEOUT") or saved.get("llm_timeout_s"), 300, minimum=1),
         delay_s=_parse_float(env("INTELLIGENT_WEB_SCRAPER_DELAY") or saved.get("delay_s"), 1.5, minimum=0.0),
         http_timeout_s=_parse_float(env("INTELLIGENT_WEB_SCRAPER_HTTP_TIMEOUT") or saved.get("http_timeout_s"), 30.0, minimum=1.0),

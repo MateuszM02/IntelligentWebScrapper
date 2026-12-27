@@ -15,6 +15,7 @@
 
 $ErrorActionPreference = "Continue"     # best effort: one failed step must not stop the others
 $toolBin = Join-Path $env:USERPROFILE ".local\bin"
+if ($env:PATH -notlike "*$toolBin*") { $env:PATH = "$toolBin$([IO.Path]::PathSeparator)$env:PATH" }
 $envPrefix = "INTELLIGENT_WEB_SCRAPER_"
 
 function Test-Command($name) { [bool](Get-Command $name -ErrorAction SilentlyContinue) }
@@ -91,7 +92,7 @@ function Remove-Completions {
             $raw = Get-Content -LiteralPath $prof -Raw -ErrorAction SilentlyContinue
             if ($raw -and $raw -match "# >>> intelligent-web-scraper completion >>>") {
                 $cleaned = [regex]::Replace($raw, "(?ms)\r?\n?# >>> intelligent-web-scraper completion >>>.*?# <<< intelligent-web-scraper completion <<<\r?\n?", "")
-                Set-Content -LiteralPath $prof -Value $cleaned -Encoding UTF8
+                [IO.File]::WriteAllText($prof, $cleaned, [System.Text.UTF8Encoding]::new($false))
                 Write-Host "Removed intelligent-web-scraper completion block from $prof"
             }
         }
@@ -112,7 +113,10 @@ function Remove-App {
             Write-Warning "intelligent-web-scraper is still running. Close it (its window, or Ctrl+C) and run this again."
         }
     }
-    Remove-Paths @($exe2, (Join-Path (Get-DesktopDir) "IntelligentWebScraper.lnk"))
+    $toRemove = @($exe2)
+    $desktop = Get-DesktopDir
+    if ($desktop) { $toRemove += (Join-Path $desktop "IntelligentWebScraper.lnk") }
+    Remove-Paths $toRemove
     Remove-Completions
 }
 

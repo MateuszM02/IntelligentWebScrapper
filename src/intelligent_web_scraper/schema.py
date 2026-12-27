@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urljoin
 
 from cssselect import SelectorSyntaxError
+from lxml import etree
 from lxml import html as lxml_html
 from lxml.cssselect import CSSSelector
 
@@ -98,7 +99,7 @@ def _value(el: Any, field: dict[str, Any], base_url: str) -> str:
         return _clean_text(el)
     attr = field["attr"]
     raw = (el.get(attr) or "").strip()
-    if attr in URL_ATTRS and raw and not raw.startswith(("javascript:", "#", "data:")):
+    if attr in URL_ATTRS and raw and not raw.lower().startswith(("javascript:", "#", "data:")):
         if attr == "srcset":
             raw = raw.split(",")[0].strip().split(" ")[0]
         return urljoin(base_url, raw)
@@ -107,7 +108,12 @@ def _value(el: Any, field: dict[str, Any], base_url: str) -> str:
 
 def apply_schema(page_html: str, schema: dict[str, Any], base_url: str) -> list[dict[str, Any]]:
     """Extract one row per matched item. Rows with no values at all are dropped."""
-    doc = lxml_html.fromstring(page_html)
+    if not page_html or not page_html.strip():
+        return []
+    try:
+        doc = lxml_html.fromstring(page_html)
+    except (etree.ParserError, ValueError):
+        return []
     items = CSSSelector(schema["item_selector"])(doc)
     compiled = {
         f["name"]: (None if f["selector"] in ("", ".") else CSSSelector(f["selector"]))

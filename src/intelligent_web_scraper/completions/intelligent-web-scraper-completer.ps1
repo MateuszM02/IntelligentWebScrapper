@@ -68,7 +68,8 @@ Register-ArgumentCompleter -Native -CommandName @('intelligent-web-scraper', 'in
         }
     }
 
-    $candidates | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
+    $pattern = [System.Management.Automation.WildcardPattern]::Escape($wordToComplete) + '*'
+    $candidates | Where-Object { $_ -like $pattern } | ForEach-Object {
         [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
     }
 }

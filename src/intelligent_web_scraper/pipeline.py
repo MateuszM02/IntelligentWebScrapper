@@ -9,8 +9,8 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from . import llm
 from .collect import Collector, ScrapeOptions
@@ -19,7 +19,7 @@ from .crawl import FetcherFactory, ScrapeError, WebCrawl, default_fetcher_factor
 from .db import Database
 from .errors import UserError
 from .extract import Extractor, SchemaGenerator
-from .fetch import FetchError, Fetcher, Page, host_key, looks_like_js_shell
+from .fetch import Fetcher, FetchError, Page, host_key, looks_like_js_shell
 from .localfiles import (
     MAX_CHUNKS,
     chunk_pages,
@@ -31,7 +31,15 @@ from .localfiles import (
     tables_to_rows,
 )
 from .schema import SchemaError
-from .sources import HTML_EXT, MHTML_EXT, SUPPORTED_EXT, TEXT_EXT, Source, list_dir_files, resolve_source
+from .sources import (
+    HTML_EXT,
+    MHTML_EXT,
+    SUPPORTED_EXT,
+    TEXT_EXT,
+    Source,
+    list_dir_files,
+    resolve_source,
+)
 
 __all__ = ["Pipeline", "ScrapeError", "ScrapeOptions"]
 
@@ -79,11 +87,13 @@ class Pipeline:
 
     def run(self, job_id: str, options: ScrapeOptions) -> None:
         """Execute a job, recording progress and the outcome in the database."""
-        log = lambda msg: self.db.append_log(job_id, msg)  # noqa: E731
+        log = lambda msg: self.db.append_log(job_id, msg)
         self.db.update_job(job_id, status="running")
         fetchers: dict[str, Fetcher] = {}
+        usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
         try:
-            with llm.track_usage() as usage:
+            with llm.track_usage() as tracked:
+                usage = tracked
                 shared_mapping: dict[str, list[str]] = {}
                 matcher = (lambda names, cols: self._match_fields(names, cols, log)) if options.field_match == "llm" else None
                 collector = Collector(
@@ -110,13 +120,22 @@ class Pipeline:
             log(f"Done: {collector.total} items ({method}{ai_summary}).")
         except (UserError, FetchError, llm.LLMError, SchemaError) as exc:
             log(f"Failed: {exc}")
-            self.db.update_job(job_id, status="error", error=str(exc), finished_at=time.time())
+            self.db.update_job(
+                job_id, status="error", error=str(exc), finished_at=time.time(),
+                usage_json=json.dumps(usage),
+            )
         except Exception as exc:  # noqa: BLE001 - never leave a job stuck on 'running'
             log(f"Unexpected error: {type(exc).__name__}: {exc}")
-            self.db.update_job(job_id, status="error", error=f"Unexpected error: {exc}", finished_at=time.time())
+            self.db.update_job(
+                job_id, status="error", error=f"Unexpected error: {exc}", finished_at=time.time(),
+                usage_json=json.dumps(usage),
+            )
         finally:
             for fetcher in fetchers.values():
-                fetcher.close()
+                try:
+                    fetcher.close()
+                except Exception:  # noqa: BLE001, S110 - ensure all remaining fetchers close
+                    pass
 
     # ---------------------------------------------------------------- local
     def _scrape_local(

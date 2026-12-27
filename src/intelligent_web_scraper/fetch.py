@@ -99,7 +99,7 @@ class Fetcher(Protocol):
 _LOCAL_HOST = re.compile(
     r"^(localhost|127(\.\d{1,3}){3}|\[::1\]|10(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}"
     r"|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2}|[^/:\s]+\.local)(:\d+)?([/?#]|$)",
-    re.I,
+    re.IGNORECASE,
 )
 
 
@@ -132,7 +132,7 @@ def looks_like_js_shell(page_html: str) -> bool:
 
 
 # Cloudflare Turnstile / "Just a moment", DataDome, reCAPTCHA, hCaptcha and home-made captcha boxes.
-BOT_CHECK = re.compile(r"challenges\.cloudflare\.com|cf-chl-|captcha-delivery\.com|class=\"[^\"]*(captcha|cf-turnstile)", re.I)
+BOT_CHECK = re.compile(r"challenges\.cloudflare\.com|cf-chl-|captcha-delivery\.com|class=\"[^\"]*(captcha|cf-turnstile)", re.IGNORECASE)
 BOT_CHECK_GONE_JS = """() => !!document.body && (document.body.innerText.length > 800 || !document.querySelector(
   'script[src*="challenges.cloudflare.com"], iframe[src*="challenges.cloudflare.com"], [id^="cf-chl"], '
   + 'iframe[src*="captcha-delivery.com"], [class*="captcha"], .cf-turnstile'))"""
@@ -142,6 +142,19 @@ BOT_CHECK_WAIT_S = 300
 def looks_like_bot_check(page_html: str) -> bool:
     """A short page whose content is a captcha or a "checking your browser" challenge."""
     return visible_text_len(page_html) < 800 and bool(BOT_CHECK.search(page_html))
+
+
+MAX_HTML_BYTES = 25 * 1024 * 1024
+MAX_ROBOTS_BYTES = 512 * 1024
+_BINARY_CONTENT_PREFIXES = ("image/", "video/", "audio/")
+_BINARY_CONTENT_TYPES = {
+    "application/octet-stream",
+    "application/pdf",
+    "application/zip",
+    "application/x-gzip",
+    "application/x-tar",
+    "application/x-rar-compressed",
+}
 
 
 class HttpFetcher:
@@ -160,12 +173,25 @@ class HttpFetcher:
 
     def fetch(self, url: str) -> Page:
         try:
-            resp = self._client.get(url)
+            with self._client.stream("GET", url) as resp:
+                if resp.status_code >= 400:
+                    raise FetchError(f"{url} answered HTTP {resp.status_code}", status=resp.status_code)
+                ctype = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+                if ctype.startswith(_BINARY_CONTENT_PREFIXES) or ctype in _BINARY_CONTENT_TYPES:
+                    raise FetchError(f"{url} returned non-HTML content ({ctype})", browser_may_help=False)
+                chunks: list[bytes] = []
+                total = 0
+                for chunk in resp.iter_bytes():
+                    total += len(chunk)
+                    if total > MAX_HTML_BYTES:
+                        raise FetchError(f"{url} exceeds the {MAX_HTML_BYTES // (1024 * 1024)} MB response limit", browser_may_help=False)
+                    chunks.append(chunk)
+                raw = b"".join(chunks)
+                enc = resp.encoding or "utf-8"
+                text = raw.decode(enc, errors="replace")
+                return Page(url=str(resp.url), html=text, status=resp.status_code, tier="http")
         except httpx.HTTPError as exc:
             raise FetchError(f"HTTP request failed: {exc}") from exc
-        if resp.status_code >= 400:
-            raise FetchError(f"{url} answered HTTP {resp.status_code}", status=resp.status_code)
-        return Page(url=str(resp.url), html=resp.text, status=resp.status_code, tier="http")
 
     def close(self) -> None:
         self._client.close()
@@ -557,7 +583,7 @@ def _cookie_at_site_root(manager) -> None:  # type: ignore[no-untyped-def]
     /praca/python;kw/warszawa;wp) or is over 1 KB. Setting the cookie for the site root avoids both."""
     setup = manager.setup_context
 
-    async def setup_context(context, crawlerRunConfig=None, is_default=False):  # type: ignore[no-untyped-def]  # noqa: N803
+    async def setup_context(context, crawlerRunConfig=None, is_default=False):  # type: ignore[no-untyped-def]
         url = getattr(crawlerRunConfig, "url", None)
         if not (isinstance(url, str) and url.startswith(("http://", "https://"))):
             return await setup(context, crawlerRunConfig, is_default)
@@ -577,7 +603,7 @@ async def _wait_out_bot_check(page, **_):  # type: ignore[no-untyped-def]
     try:
         await page.wait_for_function(BOT_CHECK_GONE_JS, timeout=BOT_CHECK_WAIT_S * 1000, polling=500)
         await page.wait_for_load_state("load")
-    except Exception:  # noqa: BLE001 - not passed in time: the caller sees the check page and says so
+    except Exception:  # noqa: BLE001, S110 - not passed in time: the caller sees the check page and says so
         pass
     return page
 
@@ -593,7 +619,7 @@ class BrowserFetcher:
 
     def __init__(self, settings: Settings, visible: bool = False) -> None:
         try:
-            from crawl4ai import AsyncWebCrawler, BrowserConfig  # noqa: PLC0415
+            from crawl4ai import AsyncWebCrawler, BrowserConfig
         except ImportError as exc:  # pragma: no cover - depends on the install
             raise BrowserUnavailable("crawl4ai is not installed") from exc
         self._settings, self.visible = settings, visible
@@ -614,7 +640,7 @@ class BrowserFetcher:
             self._crawler.crawler_strategy.set_hook("after_goto", _wait_out_bot_check)
         try:
             self._loop.run_until_complete(self._crawler.start())
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self._loop.close()
             first_line = (str(exc).strip().splitlines() or ["unknown error"])[0][:200]
             raise BrowserUnavailable(
@@ -624,7 +650,7 @@ class BrowserFetcher:
     def _run(self, url: str, config) -> Page:  # type: ignore[no-untyped-def]
         try:
             result = self._loop.run_until_complete(self._crawler.arun(url=url, config=config))
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise FetchError(f"Browser fetch failed: {exc}") from exc
         if not result.success and not looks_like_bot_check(result.html or ""):   # the crawl handles bot checks
             raise FetchError(f"Browser fetch failed: {result.error_message or 'unknown error'}")
@@ -636,7 +662,7 @@ class BrowserFetcher:
         )
 
     def fetch(self, url: str) -> Page:
-        from crawl4ai import CacheMode, CrawlerRunConfig  # noqa: PLC0415
+        from crawl4ai import CacheMode, CrawlerRunConfig
 
         pause_s = self._settings.scroll_pause_ms / 1000    # 1.2 s by default
         return self._run(
@@ -654,7 +680,7 @@ class BrowserFetcher:
 
     def fetch_progressive(self, url: str, progressive: Progressive) -> Page:
         """Load `url`, then click "show more" and scroll until the page stops growing."""
-        from crawl4ai import CacheMode, CrawlerRunConfig  # noqa: PLC0415
+        from crawl4ai import CacheMode, CrawlerRunConfig
 
         cfg = {
             "item": progressive.item_selector or "",
@@ -681,7 +707,7 @@ class BrowserFetcher:
     def close(self) -> None:
         try:
             self._loop.run_until_complete(self._crawler.close())
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, S110
             pass
         finally:
             self._loop.close()
@@ -696,21 +722,33 @@ def robots_rules(url: str, settings: Settings) -> RobotFileParser | None:
     parsed = urlparse(url)
     robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
     try:
-        resp = httpx.get(
+        with httpx.stream(
+            "GET",
             robots_url,
             timeout=10,
             follow_redirects=True,
             headers={"User-Agent": settings.user_agent},
-        )
+        ) as resp:
+            status_code = resp.status_code
+            if status_code == 429 or status_code >= 500:
+                parser = RobotFileParser()
+                parser.disallow_all = True
+                return parser
+            if status_code >= 400:
+                return None
+            chunks: list[bytes] = []
+            total = 0
+            for chunk in resp.iter_bytes():
+                total += len(chunk)
+                if total > MAX_ROBOTS_BYTES:
+                    chunks.append(chunk[: MAX_ROBOTS_BYTES - (total - len(chunk))])
+                    break
+                chunks.append(chunk)
+            text = b"".join(chunks).decode(resp.encoding or "utf-8", errors="replace")
     except httpx.HTTPError:
         return None
     parser = RobotFileParser()
-    if resp.status_code == 429 or resp.status_code >= 500:
-        parser.disallow_all = True
-        return parser
-    if resp.status_code >= 400:
-        return None
-    parser.parse(resp.text.splitlines())
+    parser.parse(text.splitlines())
     return parser
 
 

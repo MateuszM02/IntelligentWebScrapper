@@ -25,7 +25,7 @@ def box(tmp_path):
     """A PATH that holds only fake tools, so 'git' and 'claude' are missing until installed."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name in ("sh", "bash", "id", "dirname", "cat", "grep", "chmod", "touch", "mkdir"):
+    for name in ("sh", "bash", "id", "dirname", "cat", "grep", "chmod", "touch", "mkdir", "mktemp", "rm"):
         found = shutil.which(name)
         if found:
             (bin_dir / name).symlink_to(found)
@@ -49,7 +49,16 @@ def box(tmp_path):
         f"cat > \"{bin_dir}/claude\" <<'EOS'\n#!/bin/sh\n{claude_body}EOS\n"
         f'chmod +x "{bin_dir}/claude"\n'
     )
-    _exe(bin_dir / "curl", f'echo "curl $*" >> "{log}"\ncat <<\'EOF\'\n{installer}EOF\n')
+    _exe(
+        bin_dir / "curl",
+        f'echo "curl $*" >> "{log}"\n'
+        'out=""\n'
+        'while [ $# -gt 0 ]; do\n'
+        '  if [ "$1" = "-o" ]; then out="$2"; shift 2; else shift; fi\n'
+        'done\n'
+        f'if [ -n "$out" ]; then cat <<\'EOF\' > "$out"\n{installer}EOF\n'
+        f'else cat <<\'EOF\'\n{installer}EOF\nfi\n',
+    )
     return {"bin": bin_dir, "log": log, "home": tmp_path / "home"}
 
 
@@ -59,7 +68,7 @@ def run_extras(box, *, env_extra=None, stdin=subprocess.DEVNULL, session=True, p
     env.update(env_extra or {})
     proc = subprocess.run(
         [str(box["bin"] / "sh"), "-c", f'. "{SCRIPT}"; offer_extras {provider}'],
-        env=env, stdin=stdin, capture_output=True, text=True, timeout=60, start_new_session=session,
+        env=env, stdin=stdin, capture_output=True, text=True, timeout=60, start_new_session=session, check=False,
     )
     calls = box["log"].read_text(encoding="utf-8").splitlines() if box["log"].exists() else []
     return proc, calls
@@ -152,7 +161,7 @@ def test_answering_yes_installs(box):
 
 
 def test_declining_only_the_login(box):
-    code, out, calls, asked = run_with_answers(box, ["y", "y", "n"])
+    code, out, calls, _ = run_with_answers(box, ["y", "y", "n"])
     assert code == 0, out
     assert "claude-installer" in calls and "claude auth login" not in calls
 
@@ -168,7 +177,7 @@ def test_installed_tools_are_left_alone(box):
 
 def test_custom_claude_install_command(box):
     marker = box["log"].parent / "custom_ran"
-    proc, _ = run_extras(box, env_extra={
+    run_extras(box, env_extra={
         "INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL": "1", "INTELLIGENT_WEB_SCRAPER_NO_EXTRAS": "0",
         "INTELLIGENT_WEB_SCRAPER_LLM_INSTALL_CMD": f'touch "{marker}"',
     })
@@ -201,7 +210,7 @@ def test_powershell_scripts_parse():
     paths = ",".join(f"'{p}'" for p in (PS1, PS1.with_name("uninstall.ps1")))
     cmd = (f"foreach($f in @({paths})){{ $e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile("
            "$f,[ref]$null,[ref]$e); if($e){ $e|%{ \"$f : $($_.ToString())\" }; exit 1 } }")
-    proc = subprocess.run([ANY_PS, "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=120)
+    proc = subprocess.run([ANY_PS, "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=120, check=False)
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
@@ -221,13 +230,13 @@ def test_powershell_extras_install_claude_and_stay_quiet_without_a_person(box):
     box["home"].mkdir(exist_ok=True)
     # Nobody to ask: nothing is installed.
     quiet = subprocess.run([PWSH, "-NoProfile", "-Command", f". '{PS1}'; Invoke-Extras claude"], env=base,
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120, check=False)
     assert "Skipped" in quiet.stdout and not (box["bin"] / "claude").exists()
     # Automatic mode with a custom install command (no Git: the sandbox cannot download it).
     auto = dict(base, INTELLIGENT_WEB_SCRAPER_AUTO_INSTALL="1", INTELLIGENT_WEB_SCRAPER_NO_GIT_TEST="1",
                 INTELLIGENT_WEB_SCRAPER_LLM_INSTALL_CMD=f"cp '{fake}' '{box['bin']}/claude'")
     cmd = f". '{PS1}'; $env:PATH = '{box['bin']}:' + $env:PATH; function Test-Command($n) {{ if ($n -eq 'git') {{ $true }} else {{ [bool](Get-Command $n -ErrorAction SilentlyContinue) }} }}; Invoke-Extras claude"
     done = subprocess.run([PWSH, "-NoProfile", "-Command", cmd], env=auto, stdin=subprocess.DEVNULL,
-                          capture_output=True, text=True, timeout=120)
+                          capture_output=True, text=True, timeout=120, check=False)
     assert "Claude CLI installed" in done.stdout, done.stdout + done.stderr
     assert "claude auth login" in done.stdout

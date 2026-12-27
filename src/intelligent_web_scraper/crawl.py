@@ -19,8 +19,9 @@ from __future__ import annotations
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import urlparse
 
 from .collect import Collector, ScrapeOptions, row_key
@@ -31,8 +32,8 @@ from .fetch import (
     BOT_CHECK_WAIT_S,
     ROBOTS_AGENT,
     BrowserUnavailable,
-    FetchError,
     Fetcher,
+    FetchError,
     Page,
     Progressive,
     ProgressiveInfo,
@@ -123,9 +124,12 @@ class WebCrawl:
                     "'Respect robots.txt' only if you are sure you may scrape it."
                 )
             asked = self.robots and self.robots.crawl_delay(ROBOTS_AGENT)
-            if asked and float(asked) > self.delay:
-                self.delay = float(asked)
-                self.log(f"robots.txt asks for {self.delay:g} s between requests; keeping to that.")
+            if asked:
+                capped = min(float(asked), 60.0)
+                if capped > self.delay:
+                    self.delay = capped
+                    note = " (capped at 60 s)" if float(asked) > 60.0 else ""
+                    self.log(f"robots.txt asks for {float(asked):g} s between requests; keeping to {self.delay:g} s{note}.")
         page = self._first_page()
         method = self.extraction.method
         try:
@@ -452,7 +456,7 @@ class WebCrawl:
 
 
 def default_fetcher_factory(tier: str, settings: Settings) -> Fetcher:
-    from .fetch import BrowserFetcher, HttpFetcher  # noqa: PLC0415
+    from .fetch import BrowserFetcher, HttpFetcher
 
     if tier == "http":
         return HttpFetcher(settings)

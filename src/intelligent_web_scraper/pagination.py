@@ -30,17 +30,17 @@ from lxml.cssselect import CSSSelector
 SYMBOL_NEXT = {"›", "»", "→", ">", ">>", "»»", "⟩", "❯", "▶", "►", "next >", "next »", "next ›"}
 WORD_NEXT = re.compile(
     r"^(next( page)?|następn\w+( strona)?|dalej|weiter|nächste( seite)?|suivante?|siguiente|volgende|avanti)$",
-    re.I,
+    re.IGNORECASE,
 )
-LABEL_NEXT = re.compile(r"\b(next|następn\w*|dalej|nächste|suivant\w*|siguiente)\b", re.I)
-LABEL_PAGE_NUMBER = re.compile(r"(?:page|strona|seite|str\.?)\s*(\d+)", re.I)
+LABEL_NEXT = re.compile(r"\b(next|następn\w*|dalej|nächste|suivant\w*|siguiente)\b", re.IGNORECASE)
+LABEL_PAGE_NUMBER = re.compile(r"(?:page|strona|seite|str\.?)\s*(\d+)", re.IGNORECASE)
 GUESS_PARAMS = ("page", "pn", "p", "pageNumber", "strona")
 # A link that continues a list names a page / offset / cursor somewhere in its address
 # (?page=2, /page,2, /strona/2, ?offset=50, ?after=abc ...). Links to other things don't.
 PAGING_HINT = re.compile(
     r"(?:^|[/?&,;=_.-])(?:page|pages|pagina|pg|pn|p|strona|str|seite|offset|start|skip|from|cursor|after|more|wiecej|limit)"
     r"(?:$|[/?&,;=_.\d-])",
-    re.I,
+    re.IGNORECASE,
 )
 # Same phrases the browser script looks for (keep in sync with PROGRESSIVE_JS in fetch.py).
 LOAD_MORE = re.compile(
@@ -50,7 +50,7 @@ LOAD_MORE = re.compile(
     r"|załaduj\s+(więcej|kolejne)|więcej\s+(ofert|wynik)|rozwiń(\s+(listę|wyniki|więcej|ofert\w*))?\s*$"
     r"|mehr\s+(anzeigen|laden)|weitere\s+(laden|anzeigen)|afficher\s+plus|voir\s+plus|cargar\s+más"
     r"|ver\s+más|mostrar\s+más",
-    re.I,
+    re.IGNORECASE,
 )
 
 
@@ -73,7 +73,7 @@ class Candidate:
 
 def _host(url: str) -> str:
     host = (urlparse(url).hostname or "").lower()
-    return host[4:] if host.startswith("www.") else host
+    return host.removeprefix("www.")
 
 
 def _no_fragment(url: str) -> str:
@@ -153,8 +153,8 @@ def load_more_link(doc, base_url: str) -> str | None:
     return None
 
 
-_PAGE_KEYS = re.compile(r"^(page|pagenumber|pagina|pg|pn|p|strona|str|seite|pageno|page_no)$", re.I)
-_PATH_NUMBER = re.compile(r"((?:page|pages|pagina|pg|pn|p|strona|str|seite)[/,=_.-]?)(\d+)(?=$|[/?&,;])", re.I)
+_PAGE_KEYS = re.compile(r"^(page|pagenumber|pagina|pg|pn|p|strona|str|seite|pageno|page_no)$", re.IGNORECASE)
+_PATH_NUMBER = re.compile(r"((?:page|pages|pagina|pg|pn|p|strona|str|seite)[/,=_.-]?)(\d+)(?=$|[/?&,;])", re.IGNORECASE)
 
 
 def bump_page_number(url: str, current: int) -> str | None:
@@ -224,7 +224,7 @@ def explicit_next(doc, base_url: str, schema: dict | None) -> str | None:
             for el in CSSSelector(schema["next_page"]["selector"])(doc):
                 if not _disabled(el):
                     candidates.append(_usable_attr(el, schema["next_page"]["attr"], base_url))
-        except Exception:  # noqa: BLE001 - a bad cached selector must not crash a job
+        except Exception:  # noqa: BLE001, S110 - a bad cached selector must not crash a job
             pass
     for el in doc.xpath("//a[@rel] | //link[@rel]"):
         if "next" in (el.get("rel") or "").lower().split() and not _disabled(el):
@@ -244,10 +244,12 @@ def explicit_next(doc, base_url: str, schema: dict | None) -> str | None:
 
 def _usable_attr(el, attr: str, base_url: str) -> str | None:
     value = (el.get(attr) or "").strip()
-    if not value or value.startswith(("#", "javascript:")):
+    if not value or value.lower().startswith(("#", "javascript:", "data:", "mailto:", "tel:")):
         return None
     url = _no_fragment(urljoin(base_url, value))
-    return url if urlparse(url).scheme in ("http", "https") else None
+    if urlparse(url).scheme not in ("http", "https") or _host(url) != _host(base_url):
+        return None
+    return url
 
 
 def detect_style(doc, url: str) -> PageStyle | None:

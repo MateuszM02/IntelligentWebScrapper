@@ -12,9 +12,10 @@ import shutil
 import subprocess
 import tempfile
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from .config import PROVIDERS, Settings, get_settings, resolve_model
 from .htmltrim import trim_html
@@ -80,7 +81,7 @@ def _run(cmd: list[str], stdin_text: str, s: Settings, name: str, cwd: Path | No
          env: dict[str, str] | None = None):
     try:
         return subprocess.run(cmd, input=stdin_text, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=s.llm_timeout_s, cwd=cwd, env=env)
+                              errors="replace", timeout=s.llm_timeout_s, cwd=cwd, env=env, check=False)
     except subprocess.TimeoutExpired as exc:
         raise LLMError(f"{name} timed out after {s.llm_timeout_s}s") from exc
     except OSError as exc:
@@ -89,11 +90,13 @@ def _run(cmd: list[str], stdin_text: str, s: Settings, name: str, cwd: Path | No
 
 def _claude(text: str, model: str, system: str, s: Settings) -> tuple[str, dict[str, int]]:
     exe, name = _cli(s)
+    # Strip API key so Claude CLI always uses the user's subscription instead of metered billing.
+    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+    env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
     # --tools "" disables only the built-in tools: --strict-mcp-config keeps the user's MCP servers' tools out
     # too, and CLAUDE_CODE_DISABLE_CLAUDE_MDS their CLAUDE.md files (together about 25k tokens per call less).
     proc = _run([exe, "-p", TASK, "--model", model, "--system-prompt", system, "--tools", "", "--strict-mcp-config",
-                 "--no-session-persistence", "--output-format", "json"], text, s, name,
-                env={**os.environ, "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"})
+                 "--no-session-persistence", "--output-format", "json"], text, s, name, env=env)
     try:
         reply = json.loads(proc.stdout)
     except json.JSONDecodeError:
@@ -110,6 +113,8 @@ def _claude(text: str, model: str, system: str, s: Settings) -> tuple[str, dict[
 
 def _codex(text: str, model: str, system: str, s: Settings) -> tuple[str, dict[str, int]]:
     exe, name = _cli(s)
+    # Strip API key so Codex CLI always uses the user's ChatGPT subscription.
+    env = {k: v for k, v in os.environ.items() if k != "OPENAI_API_KEY"}
     with tempfile.TemporaryDirectory() as tmp:  # an empty folder: no project files or AGENTS.md to read
         folder = Path(tmp)
         (folder / "instructions.md").write_text(system, encoding="utf-8")
@@ -117,7 +122,7 @@ def _codex(text: str, model: str, system: str, s: Settings) -> tuple[str, dict[s
         proc = _run([exe, "exec", "--model", model, "--sandbox", "read-only", "--skip-git-repo-check",
                      "--ephemeral", "--ignore-user-config", "--ignore-rules", "-c", "features.shell_tool=false",
                      "-c", f"model_instructions_file={(folder / 'instructions.md').as_posix()}",
-                     "--json", "-o", str(last), "-"], text, s, name, cwd=folder)
+                     "--json", "-o", str(last), "-"], text, s, name, cwd=folder, env=env)
         reply = last.read_text(encoding="utf-8") if last.exists() else ""
     if proc.returncode != 0 or not reply.strip():
         raise LLMError(f"{name} failed (exit code {proc.returncode}): {(proc.stderr or proc.stdout).strip()[-500:]}")
@@ -227,7 +232,7 @@ def status(settings: Settings | None = None) -> tuple[bool, str]:
         return False, f"{label}: {exc}"
     try:
         proc = subprocess.run([exe, *CLIS[s.provider][2]], capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=20)
+                              errors="replace", timeout=20, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return True, f"{label}: {name} {exe} (login state unknown)"
     try:
@@ -319,7 +324,7 @@ def extract_records(
     settings: Settings | None = None,
 ) -> list[dict[str, Any]]:
     """One LLM call: text of a document (part `part` of `parts`) -> flat records."""
-    from .structured import flatten  # noqa: PLC0415
+    from .structured import flatten
 
     s = settings or get_settings()
     header = f"DOCUMENT: {label} (part {part} of {parts})"

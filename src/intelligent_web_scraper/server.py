@@ -11,15 +11,16 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import __version__, config, llm
-from .config import uploads_dir
+from .collect import MAX_RECORDS
+from .config import _validate_text, uploads_dir
 from .db import Database
 from .errors import UserError
 from .export import EXPORTERS
-from .collect import MAX_RECORDS
 from .pipeline import Pipeline, ScrapeOptions
 from .sources import SUPPORTED_EXT, resolve_source
 
@@ -39,6 +40,29 @@ class JobRequest(BaseModel):
     respect_robots: bool = True
     force_browser: bool = False
     regenerate_schema: bool = False
+
+    @field_validator("url")
+    @classmethod
+    def _check_url(cls, value: str) -> str:
+        cleaned, err = _validate_text("url", value, max_len=2000)
+        if err:
+            raise ValueError(err)
+        return cleaned
+
+    @field_validator("fields", "exclude")
+    @classmethod
+    def _check_field_list(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        if len(value) > 50:
+            raise ValueError("field list may contain at most 50 entries")
+        out: list[str] = []
+        for item in value:
+            cleaned, err = _validate_text("field name", item, max_len=100)
+            if err:
+                raise ValueError(err)
+            out.append(cleaned)
+        return out
 
 
 def _hostname(value: str) -> str:
@@ -75,11 +99,11 @@ def _llm_status_cached() -> tuple[bool, str]:
 
 def _browser_status() -> dict[str, Any]:
     try:
-        import crawl4ai  # noqa: F401, PLC0415
+        import crawl4ai  # noqa: F401
     except ImportError:
         return {"ok": False, "detail": "crawl4ai is not installed"}
     try:
-        from playwright.sync_api import sync_playwright  # noqa: PLC0415
+        from playwright.sync_api import sync_playwright
 
         with sync_playwright() as p:
             exe = Path(p.chromium.executable_path)
@@ -106,6 +130,19 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
         title="IntelligentWebScraper", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
     )
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
+        msgs = []
+        for err in exc.errors():
+            loc = ".".join(str(p) for p in err.get("loc", ()) if p != "body")
+            msg = str(err.get("msg", "Invalid input")).removeprefix("Value error, ")
+            msgs.append(f"{loc}: {msg}" if loc else msg)
+        return JSONResponse({"detail": "; ".join(msgs) or "Invalid request"}, status_code=422)
+
+    @app.exception_handler(Exception)
+    async def unhandled_error_handler(_: Request, _exc: Exception) -> JSONResponse:
+        return JSONResponse({"detail": "Internal server error"}, status_code=500)
+
     @app.middleware("http")
     async def local_only(request: Request, call_next):  # type: ignore[no-untyped-def]
         # Blocks DNS-rebinding and cross-site requests from web pages you visit.
@@ -115,7 +152,16 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
         origin = request.headers.get("origin")
         if origin and origin.split("://", 1)[-1].rstrip("/").lower() != host.lower():
             return JSONResponse({"detail": "Forbidden origin"}, status_code=403)
-        return await call_next(request)
+        resp = await call_next(request)
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        resp.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+        )
+        return resp
 
     @app.get("/")
     def index() -> FileResponse:
@@ -138,7 +184,7 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
     async def put_settings_api(request: Request) -> dict[str, Any]:
         try:
             body = await request.json()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="Body must be a JSON object")
@@ -173,6 +219,8 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
     @app.post("/api/upload")
     async def upload(request: Request, name: str = "upload") -> dict[str, str]:
         """Store a file chosen in the browser (raw request body) so it can be scraped."""
+        if any(ord(c) < 32 or ord(c) == 127 for c in name):
+            raise HTTPException(status_code=400, detail="File name must not contain control characters")
         safe = re.sub(r"[^\w.\- ]+", "_", Path(name).name).strip(" .")[:100] or "upload"
         if Path(safe).suffix.lower() not in SUPPORTED_EXT:
             raise HTTPException(
@@ -191,14 +239,16 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
         folder.mkdir(parents=True)
         dest = folder / safe
         size = 0
-        with dest.open("wb") as out:
-            async for chunk in request.stream():
-                size += len(chunk)
-                if size > MAX_UPLOAD_BYTES:
-                    out.close()
-                    shutil.rmtree(folder, ignore_errors=True)
-                    raise HTTPException(status_code=413, detail="File is larger than 100 MB")
-                out.write(chunk)
+        try:
+            with dest.open("wb") as out:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > MAX_UPLOAD_BYTES:
+                        raise HTTPException(status_code=413, detail="File is larger than 100 MB")
+                    out.write(chunk)
+        except Exception:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
         if size == 0:
             shutil.rmtree(folder, ignore_errors=True)
             raise HTTPException(status_code=400, detail="The file is empty")
@@ -238,7 +288,7 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
     async def save_preset_api(request: Request) -> dict[str, Any]:
         try:
             body = await request.json()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="Body must be a JSON object")

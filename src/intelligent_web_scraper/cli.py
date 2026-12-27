@@ -66,9 +66,9 @@ def _fmt_ts(ts: float | None) -> str:
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
-    import uvicorn  # noqa: PLC0415
+    import uvicorn
 
-    from .server import create_app  # noqa: PLC0415
+    from .server import create_app
 
     port = _free_port(args.port)
     url = f"http://127.0.0.1:{port}"
@@ -81,11 +81,11 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_scrape(args: argparse.Namespace) -> int:
-    from .db import Database  # noqa: PLC0415
-    from .errors import UserError  # noqa: PLC0415
-    from .export import EXPORTERS  # noqa: PLC0415
-    from .pipeline import Pipeline, ScrapeOptions  # noqa: PLC0415
-    from .sources import resolve_source  # noqa: PLC0415
+    from .db import Database
+    from .errors import UserError
+    from .export import EXPORTERS
+    from .pipeline import Pipeline, ScrapeOptions
+    from .sources import resolve_source
 
     try:
         url = resolve_source(args.url).location
@@ -125,7 +125,7 @@ def cmd_scrape(args: argparse.Namespace) -> int:
 
 def cmd_links(args: argparse.Namespace) -> int:
     """Every link of a page, as JSON: what other programs need to find their way around a website."""
-    from .fetch import (  # noqa: PLC0415
+    from .fetch import (
         BrowserFetcher,
         FetchError,
         HttpFetcher,
@@ -134,7 +134,7 @@ def cmd_links(args: argparse.Namespace) -> int:
         robots_allows,
         validate_url,
     )
-    from .links import page_links  # noqa: PLC0415
+    from .links import page_links
 
     settings = get_settings()
     try:
@@ -195,14 +195,14 @@ def cmd_links(args: argparse.Namespace) -> int:
 
 
 def warn_if_outdated() -> None:
-    from . import updates  # noqa: PLC0415
+    from . import updates
 
     for warning in updates.check().warnings:
         print(f"WARNING: {warning}", file=sys.stderr)
 
 
 def cmd_version(args: argparse.Namespace) -> int:
-    from . import updates  # noqa: PLC0415
+    from . import updates
 
     status = updates.check(online=not args.offline)
     folder = status.folder
@@ -223,7 +223,8 @@ def cmd_version(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(info, indent=2))
         return 0
-    sha_part = f" ({info['commit']}{f', {info['branch']}' if info['branch'] else ''})" if info["commit"] else ""
+    branch_part = f", {info['branch']}" if info["branch"] else ""
+    sha_part = f" ({info['commit']}{branch_part})" if info["commit"] else ""
     print(f"intelligent-web-scraper v{info['version']}{sha_part}")
     print(f"  Package:     {info['package_dir']}")
     print(f"  Source dir:  {info['install_folder'] or '(standalone / unknown)'}")
@@ -238,7 +239,7 @@ def cmd_version(args: argparse.Namespace) -> int:
 
 
 def cmd_update(args: argparse.Namespace) -> int:
-    from . import updates  # noqa: PLC0415
+    from . import updates
 
     return updates.update_repo(dry_run=bool(args.dry_run), force=bool(args.force))
 
@@ -250,13 +251,13 @@ def cmd_setup(_: argparse.Namespace) -> int:
 
 
 def cmd_doctor(_: argparse.Namespace) -> int:
-    from .server import _browser_status  # noqa: PLC0415
+    from .server import _browser_status
 
     settings = get_settings()
     problems = 0
     print(f"IntelligentWebScraper {__version__}  |  Python {sys.version.split()[0]}  |  {sys.platform}")
     print(f"Data folder: {data_dir()}")
-    from . import llm  # noqa: PLC0415
+    from . import llm
 
     ok, detail = llm.status(settings)
     print(f"{'[ok]  ' if ok else '[warn]'} AI: {detail}")
@@ -267,7 +268,7 @@ def cmd_doctor(_: argparse.Namespace) -> int:
     print(f"{'[ok]  ' if browser['ok'] else '[warn]'} Browser tier: {browser['detail']}")
     problems += 0 if browser["ok"] else 1
 
-    from . import updates  # noqa: PLC0415
+    from . import updates
 
     status = updates.check()
     for warning in status.warnings:
@@ -373,7 +374,7 @@ def cmd_config(args: argparse.Namespace) -> int:
 
 
 def cmd_schemas(args: argparse.Namespace) -> int:
-    from .db import Database  # noqa: PLC0415
+    from .db import Database
 
     db = Database()
     try:
@@ -423,7 +424,7 @@ def cmd_schemas(args: argparse.Namespace) -> int:
 
 
 def cmd_history(args: argparse.Namespace) -> int:
-    from .db import Database  # noqa: PLC0415
+    from .db import Database
 
     db = Database()
     try:
@@ -475,8 +476,8 @@ def cmd_history(args: argparse.Namespace) -> int:
 
 
 def cmd_export(args: argparse.Namespace) -> int:
-    from .db import Database  # noqa: PLC0415
-    from .export import EXPORTERS  # noqa: PLC0415
+    from .db import Database
+    from .export import EXPORTERS
 
     db = Database()
     try:
@@ -513,8 +514,8 @@ def _interactive() -> bool:
         return False
     if os.name != "nt":
         return True
-    import ctypes  # noqa: PLC0415
-    import msvcrt  # noqa: PLC0415
+    import ctypes
+    import msvcrt
 
     mode = ctypes.c_ulong()
     handle = msvcrt.get_osfhandle(sys.stdin.fileno())
@@ -563,9 +564,15 @@ def cmd_provider(args: argparse.Namespace) -> int:
 
 def cmd_ask(args: argparse.Namespace) -> int:
     """One call to the chosen AI for other programs (JobFinder): the request on stdin, JSON on stdout."""
-    from . import llm  # noqa: PLC0415
+    from . import llm
+    from .config import allowed_models
 
     settings = replace(get_settings(), llm_timeout_s=args.timeout)
+    if args.model is not None:
+        valid = allowed_models(settings.provider)
+        if args.model not in valid:
+            print(f"Error: invalid model '{args.model}'. Allowed: {', '.join(valid)}", file=sys.stderr)
+            return 2
     try:
         text, usage, model = llm.complete(sys.stdin.buffer.read().decode("utf-8", "replace"),
                                           args.model, args.system or llm.SYSTEM, settings)

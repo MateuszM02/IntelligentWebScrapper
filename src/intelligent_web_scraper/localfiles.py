@@ -18,7 +18,7 @@ from .structured import _find_record_lists, _scalar_count, flatten
 MAX_PDF_PAGES = 300
 CHUNK_CHARS = 14_000
 MAX_CHUNKS = 10
-SAVED_FROM = re.compile(r"<!--\s*saved from url=\(\d+\)(\S+?)\s*-->", re.I)
+SAVED_FROM = re.compile(r"<!--\s*saved from url=\(\d+\)(\S+?)\s*-->", re.IGNORECASE)
 
 
 class LocalFileError(UserError):
@@ -33,8 +33,8 @@ def decode_text(data: bytes) -> str:
     if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         return data.decode("utf-16", "replace")
     head = data[:4096].decode("ascii", "ignore")
-    declared = re.search(r"""<meta[^>]+charset\s*=\s*["']?\s*([\w\-:.]+)""", head, re.I) or re.search(
-        r"""<\?xml[^>]*encoding\s*=\s*["']([\w\-]+)""", head, re.I
+    declared = re.search(r"""<meta[^>]+charset\s*=\s*["']?\s*([\w\-:.]+)""", head, re.IGNORECASE) or re.search(
+        r"""<\?xml[^>]*encoding\s*=\s*["']([\w\-]+)""", head, re.IGNORECASE
     )
     if declared:
         try:
@@ -69,16 +69,31 @@ def original_url(html: str) -> str | None:
     return None
 
 
+MAX_LOCAL_FILE_BYTES = 100 * 1024 * 1024
+
+
+def _read_bytes_capped(path: Path, max_bytes: int = MAX_LOCAL_FILE_BYTES) -> bytes:
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        raise LocalFileError(f"Could not read {path.name}: {exc}") from exc
+    if size > max_bytes:
+        raise LocalFileError(f"{path.name} is larger than {max_bytes // (1024 * 1024)} MB")
+    return path.read_bytes()
+
+
 def load_html(path: Path) -> tuple[str, str | None]:
-    html = _strip_xml_declaration(decode_text(path.read_bytes()))
+    html = _strip_xml_declaration(decode_text(_read_bytes_capped(path)))
     return html, original_url(html)
 
 
 def load_mhtml(path: Path) -> tuple[str, str | None]:
     """Chrome's 'Webpage, Single File' (.mhtml): a MIME bundle with the HTML as one part."""
     try:
-        msg = BytesParser(policy=policy.default).parsebytes(path.read_bytes())
-    except Exception as exc:  # noqa: BLE001
+        msg = BytesParser(policy=policy.default).parsebytes(_read_bytes_capped(path))
+    except LocalFileError:
+        raise
+    except Exception as exc:
         raise LocalFileError(f"Could not read {path.name}: {exc}") from exc
     part = msg if msg.get_content_type() == "text/html" else next(
         (p for p in msg.walk() if p.get_content_type() == "text/html"), None
@@ -100,7 +115,7 @@ def load_mhtml(path: Path) -> tuple[str, str | None]:
 # ----------------------------------------------------------------------------------- json
 def rows_from_json_file(path: Path) -> list[dict[str, Any]]:
     try:
-        data = json.loads(decode_text(path.read_bytes()).lstrip("﻿"))
+        data = json.loads(decode_text(_read_bytes_capped(path)).lstrip("\ufeff"))
     except json.JSONDecodeError as exc:
         raise LocalFileError(f"{path.name} is not valid JSON: {exc}") from exc
     if isinstance(data, dict):
@@ -122,7 +137,7 @@ class PdfContent:
 
 def read_pdf(path: Path, max_pages: int = MAX_PDF_PAGES) -> PdfContent:
     try:
-        import pdfplumber  # noqa: PLC0415
+        import pdfplumber
     except ImportError as exc:  # pragma: no cover - depends on the install
         raise LocalFileError("PDF support is not installed (pip install pdfplumber)") from exc
     pages: list[str] = []
@@ -132,9 +147,8 @@ def read_pdf(path: Path, max_pages: int = MAX_PDF_PAGES) -> PdfContent:
             total = len(pdf.pages)
             for page in pdf.pages[:max_pages]:
                 pages.append(page.extract_text() or "")
-                for table in page.extract_tables() or []:
-                    tables.append(table)
-    except Exception as exc:  # noqa: BLE001
+                tables.extend(page.extract_tables() or [])
+    except Exception as exc:
         name = type(exc).__name__
         if "Password" in name or "Encrypt" in name:
             raise LocalFileError(f"{path.name} is password-protected") from exc
@@ -152,7 +166,7 @@ def _looks_like_header(cells: list[str]) -> bool:
         return False
     if len(set(filled)) != len(filled):
         return False
-    numeric = sum(1 for c in filled if re.fullmatch(r"[\d\s.,%/:+\-–€$zł]+(zł|pln|eur)?", c, re.I))
+    numeric = sum(1 for c in filled if re.fullmatch(r"[\d\s.,%/:+\-–€$zł]+(zł|pln|eur)?", c, re.IGNORECASE))
     return numeric <= len(filled) // 3
 
 

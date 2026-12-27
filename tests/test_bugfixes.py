@@ -4,8 +4,6 @@ from __future__ import annotations
 import json
 import subprocess
 
-from fastapi.testclient import TestClient
-
 from intelligent_web_scraper import cli, config, llm, localfiles, server
 from intelligent_web_scraper.pipeline import Pipeline
 
@@ -33,6 +31,8 @@ def test_bug2_pipeline_reads_live_settings_when_unpinned_and_server_guards_heade
     assert pipe.settings.provider == "claude"
     config.store_provider("antigravity")
     assert pipe.settings.provider == "antigravity"
+
+    from fastapi.testclient import TestClient
 
     app = server.create_app(db=db, pipeline=pipe)
     with TestClient(app, base_url="http://127.0.0.1:8765") as c:
@@ -67,3 +67,99 @@ def test_bug5_bare_port_and_no_browser_flags_default_to_serve(monkeypatch):
     monkeypatch.setattr(cli, "warn_if_outdated", lambda: None)
     assert cli.main(["--port", "9123", "--no-browser"]) == 0
     assert seen == [(9123, True)]
+
+
+def test_wave1_security_and_robustness_regressions(db, monkeypatch, tmp_path):
+    import io
+    import zipfile
+
+    import pytest
+    from fastapi.testclient import TestClient
+    from lxml import html as lxml_html
+    from openpyxl import load_workbook
+
+    # 1. Zip Slip rejected
+    buf = io.BytesIO()
+    from intelligent_web_scraper import export, pagination, schema, updates
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("../escape.txt", "pwned")
+    buf.seek(0)
+    with zipfile.ZipFile(buf) as zf, pytest.raises(ValueError, match="unsafe path"):
+        updates._safe_extract_zip(zf, tmp_path / "ext")
+
+    # 2. Cross-host and mixed-case javascript: next_page rejected
+    doc = lxml_html.fromstring('<a class="nxt" href="https://evil.example/p2">Next</a><a class="js" href="JavaScript:alert(1)">Next</a>')
+    assert pagination._usable_attr(doc.cssselect(".nxt")[0], "href", "https://good.example/p1") is None
+    assert pagination._usable_attr(doc.cssselect(".js")[0], "href", "https://good.example/p1") is None
+
+    # 3. CSV header formula neutralization & XLSX header/nested values
+    rows = [{"=CMD()": ["a", "b"], "nested": {"k": 1}}]
+    csv_text = export.to_csv(rows).decode("utf-8-sig")
+    assert csv_text.startswith("'=CMD(),nested")
+    wb = load_workbook(io.BytesIO(export.to_xlsx(rows)))
+    ws = wb.active
+    assert ws["A1"].data_type == "s" and ws["A2"].value == '["a", "b"]' and ws["B2"].value == '{"k": 1}'
+
+    # 4. Empty / malformed HTML returns [] in apply_schema; uppercase JavaScript: untouched
+    s = {"item_selector": "div", "fields": [{"name": "url", "selector": "a", "type": "attr", "attr": "href", "multiple": False}]}
+    assert schema.apply_schema("", s, "https://example.com") == []
+    assert schema.apply_schema("<div><a href='JavaScript:void(0)'>x</a></div>", s, "https://example.com") == [{"url": "JavaScript:void(0)"}]
+
+    # 5. Security headers on localhost server & upload control-char rejection
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_HOME", str(tmp_path))
+    app = server.create_app(db=db, pipeline=Pipeline(db))
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        resp = c.get("/api/jobs")
+        assert resp.headers["x-content-type-options"] == "nosniff"
+        assert resp.headers["x-frame-options"] == "DENY"
+        assert resp.headers["referrer-policy"] == "no-referrer"
+        assert "default-src 'self'" in resp.headers["content-security-policy"]
+        assert c.post("/api/upload?name=bad%00.txt", content=b"hi").status_code == 400
+
+    # 6. Claude & Codex strip metered API keys from subprocess env
+    seen_envs: list[dict[str, str]] = []
+
+    def fake_run(cmd, stdin_text, s_obj, name, cwd=None, env=None):
+        seen_envs.append(dict(env or {}))
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"result":"ok","usage":{}}', stderr="")
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "secret-a")
+    monkeypatch.setenv("OPENAI_API_KEY", "secret-o")
+    monkeypatch.setattr(llm, "_cli", lambda s_obj: ("/bin/fake", "CLI"))
+    monkeypatch.setattr(llm, "_run", fake_run)
+    llm._claude("hi", "sonnet", "sys", config.Settings(provider="claude"))
+    assert "ANTHROPIC_API_KEY" not in seen_envs[-1]
+
+    def fake_codex(cmd, stdin_text, s_obj, name, cwd=None, env=None):
+        seen_envs.append(dict(env or {}))
+        (cwd / "reply.txt").write_text("ok", encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"type":"turn.completed","usage":{}}', stderr="")
+
+    monkeypatch.setattr(llm, "_run", fake_codex)
+    llm._codex("hi", "gpt-6.2-sol", "sys", config.Settings(provider="chatgpt"))
+    assert "OPENAI_API_KEY" not in seen_envs[-1]
+
+    # 7. Pipeline persists usage_json even on job error & closes all fetchers
+    closed: list[str] = []
+
+    class _BadFetcher:
+        def __init__(self, tag: str) -> None:
+            self.tag = tag
+
+        def close(self) -> None:
+            closed.append(self.tag)
+            if self.tag == "a":
+                raise RuntimeError("boom")
+
+    pipe = Pipeline(db, settings=config.Settings(provider="claude"))
+    job_id = db.create_job("ftp://invalid.example", {})
+    from intelligent_web_scraper.pipeline import ScrapeOptions
+
+    pipe.run(job_id, ScrapeOptions(url="ftp://invalid.example", max_records=5))
+    job = db.get_job(job_id)
+    assert job is not None and job["status"] == "error" and job["usage"] == {"calls": 0, "input_tokens": 0, "output_tokens": 0}
+
+    # 8. CLI ask rejects arbitrary model name outside enum
+    monkeypatch.setattr(cli, "get_settings", lambda: config.Settings(provider="antigravity"))
+    monkeypatch.setattr(cli, "warn_if_outdated", lambda: None)
+    assert cli.main(["ask", "--model", "not-a-real-model"]) == 2

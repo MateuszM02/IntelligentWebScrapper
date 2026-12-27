@@ -121,10 +121,11 @@ CARD_JS = (
 def _button_pager(variant: str, page: int) -> tuple[str, str]:
     """1 2 3 … as <button>s with no address, like a Material-UI pager; the script loads the page."""
     total = pages_of(variant)
-    nums = "".join(
-        f'<li><button data-p="{i}" aria-label="Go to page {i}"{" aria-current=\"true\"" if i == page else ""}>{i}</button></li>'
-        for i in range(1, total + 1)
-    )
+    parts = []
+    for i in range(1, total + 1):
+        cur = ' aria-current="true"' if i == page else ""
+        parts.append(f'<li><button data-p="{i}" aria-label="Go to page {i}"{cur}>{i}</button></li>')
+    nums = "".join(parts)
     html = (f'<nav aria-label="pagination"><ul id="pager"><li><button class="prev" aria-label="Go to previous page">‹</button></li>'
             f'{nums}<li><button class="next" aria-label="Go to next page">›</button></li></ul></nav>')
     script = (

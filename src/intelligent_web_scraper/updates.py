@@ -16,10 +16,10 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
-from typing import Callable
 from urllib.parse import unquote, urlparse
 from urllib.request import Request, url2pathname, urlopen
 
@@ -42,7 +42,7 @@ def is_newer(candidate: str | None, than: str) -> bool:
 
 
 def version_in(text: str) -> str | None:
-    m = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', text, re.M)
+    m = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', text, re.MULTILINE)
     return m.group(1) if m else None
 
 
@@ -70,7 +70,7 @@ def _git(folder: Path, *args: str, timeout: int = GIT_TIMEOUT_S) -> str | None:
     try:
         proc = subprocess.run(
             ["git", "-C", str(folder), *args], capture_output=True, text=True,
-            timeout=timeout, env=env, stdin=subprocess.DEVNULL,
+            timeout=timeout, env=env, stdin=subprocess.DEVNULL, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -82,7 +82,7 @@ def _git_proc(folder: Path, *args: str, timeout: int = UPDATE_GIT_TIMEOUT_S) -> 
     try:
         proc = subprocess.run(
             ["git", "-C", str(folder), *args], capture_output=True, text=True,
-            timeout=timeout, env=env, stdin=subprocess.DEVNULL,
+            timeout=timeout, env=env, stdin=subprocess.DEVNULL, check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, str(exc)
@@ -229,7 +229,7 @@ def run_platform_installer(folder: Path, skip_browser: bool = True) -> tuple[boo
         if not script.is_file():
             return False, f"Installer not found at {script}"
         cmd = ["sh", str(script)]
-    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False)
     out = (proc.stdout or "") + (proc.stderr or "")
     return proc.returncode == 0, out.strip()
 
@@ -247,7 +247,7 @@ def _print_notes(folder: Path, old_ver: str, old_sha: str, new_ver: str, new_sha
 
 
 def _read_text_source(url_or_path: str, timeout: int = 20) -> str:
-    if re.match(r"^(?:https?|file)://", url_or_path, re.I):
+    if re.match(r"^(?:https?|file)://", url_or_path, re.IGNORECASE):
         req = Request(url_or_path, headers={"User-Agent": "intelligent-web-scraper-updater"})
         with urlopen(req, timeout=timeout) as resp:
             return resp.read().decode("utf-8", errors="replace")
@@ -255,7 +255,7 @@ def _read_text_source(url_or_path: str, timeout: int = 20) -> str:
 
 
 def _download_bytes_source(url_or_path: str, dst: Path, timeout: int = 60) -> None:
-    if re.match(r"^(?:https?|file)://", url_or_path, re.I):
+    if re.match(r"^(?:https?|file)://", url_or_path, re.IGNORECASE):
         req = Request(url_or_path, headers={"User-Agent": "intelligent-web-scraper-updater"})
         with urlopen(req, timeout=timeout) as resp:
             dst.write_bytes(resp.read())
@@ -367,13 +367,37 @@ def _update_from_git(folder: Path, dry_run: bool, force: bool, emit: Callable[[s
     return 0
 
 
+def _safe_extract_zip(zf: zipfile.ZipFile, dest: Path) -> None:
+    """Extract a ZIP archive while blocking Zip Slip traversal and symlink entries."""
+    dest_root = dest.resolve()
+    dest_root.mkdir(parents=True, exist_ok=True)
+    for info in zf.infolist():
+        name = info.filename
+        # Block symlinks (POSIX S_IFLNK = 0o120000)
+        mode = (info.external_attr >> 16) & 0o170000
+        if mode == 0o120000:
+            raise ValueError(f"Archive contains disallowed symlink: {name}")
+        rel = Path(name)
+        if rel.is_absolute() or ".." in rel.parts:
+            raise ValueError(f"Archive contains unsafe path: {name}")
+        target = (dest_root / rel).resolve()
+        if not target.is_relative_to(dest_root):
+            raise ValueError(f"Archive member escapes target directory: {name}")
+        if info.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info) as src, target.open("wb") as out:
+                shutil.copyfileobj(src, out)
+
+
 def _update_from_archive(folder: Path | None, dry_run: bool, force: bool, emit: Callable[[str], None]) -> int:
     ver_url = os.environ.get("INTELLIGENT_WEB_SCRAPER_UPDATE_VERSION_URL") or DEFAULT_VERSION_URL
     zip_url = os.environ.get("INTELLIGENT_WEB_SCRAPER_UPDATE_ZIP_URL") or DEFAULT_ZIP_URL
     emit(f"update: checking latest version from {ver_url}...")
     try:
         remote_text = _read_text_source(ver_url)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - network/FS errors reported to user
         emit(f"ERROR: Could not check latest version online: {exc}")
         return 1
     remote_ver = version_in(remote_text)
@@ -400,7 +424,7 @@ def _update_from_archive(folder: Path | None, dry_run: bool, force: bool, emit: 
         emit(f"update: downloading v{remote_ver}...")
         _download_bytes_source(zip_url, zip_path)
         with zipfile.ZipFile(zip_path) as zf:
-            zf.extractall(ext_dir)
+            _safe_extract_zip(zf, ext_dir)
         src_root: Path | None = ext_dir if (ext_dir / VERSION_FILE).is_file() else None
         if src_root is None:
             src_root = next((p for p in ext_dir.iterdir() if p.is_dir() and (p / VERSION_FILE).is_file()), None)
@@ -416,7 +440,7 @@ def _update_from_archive(folder: Path | None, dry_run: bool, force: bool, emit: 
                 shutil.copytree(entry, dst, dirs_exist_ok=True)
             else:
                 shutil.copy2(entry, dst)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - archive errors reported to user
         emit(f"ERROR: Failed to apply archive update: {exc}")
         return 1
     finally:

@@ -59,8 +59,8 @@ _intelligent_web_scraper() {
   model_tiers=('fast:fast model tier' 'strong:strong model tier')
   providers=('claude:Claude CLI subscription' 'chatgpt:Codex CLI subscription' 'antigravity:Antigravity CLI Google Pro pool')
 
-  local cur="${words[CURRENT]}"
-  local prev="${words[CURRENT-1]}"
+  local cur="${words[CURRENT]:-}"
+  local prev="${words[CURRENT-1]:-}"
 
   if (( CURRENT == 2 )); then
     if [[ "$cur" == -* ]]; then
@@ -78,7 +78,7 @@ _intelligent_web_scraper() {
     return
   fi
 
-  local cmd="${words[2]}"
+  local cmd="${words[2]:-}"
   case "$cmd" in
     serve)
       flags=('--port:localhost port (default 8765)' '--no-browser:do not open browser tab')

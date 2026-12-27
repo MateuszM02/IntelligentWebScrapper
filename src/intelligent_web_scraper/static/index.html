@@ -108,7 +108,10 @@
       </div>
       <div>
         <label for="cfg-model">Model tier or name <span class="env-tag" id="env-model"></span></label>
-        <input id="cfg-model" type="text" placeholder="strong / fast / model name">
+        <select id="cfg-model">
+          <option value="strong">strong</option>
+          <option value="fast">fast</option>
+        </select>
       </div>
       <div>
         <label for="cfg-delay">Request delay (seconds) <span class="env-tag" id="env-delay_s"></span></label>
@@ -383,13 +386,35 @@ function renderFieldList(which) {
   });
 }
 
+function hasControlChars(s) {
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code < 32 || code === 127) return true;
+  }
+  return false;
+}
+
 function addFields(which) {
   const box = $(which + '-new');
-  box.value.split(',').map(s => s.trim()).filter(Boolean).forEach(name => {
+  const raw = box.value;
+  if (!raw.trim()) { box.value = ''; return true; }
+  const parts = raw.split(',').map(s => s.trim()).filter(Boolean);
+  for (const name of parts) {
+    if (hasControlChars(name) || name.length > 100) {
+      setStatus(`Invalid field name "${name.slice(0, 30)}": max 100 chars, no control characters.`, 'err');
+      return false;
+    }
+    if (fieldLists[which].length >= 50 && !fieldLists[which].some(n => n.toLowerCase() === name.toLowerCase())) {
+      setStatus('At most 50 field names are allowed per list.', 'err');
+      return false;
+    }
+  }
+  parts.forEach(name => {
     if (!fieldLists[which].some(n => n.toLowerCase() === name.toLowerCase())) fieldLists[which].push(name);
   });
   box.value = '';
   renderFieldList(which);
+  return true;
 }
 
 ['only', 'skip'].forEach(which => {
@@ -416,13 +441,33 @@ renderFieldMatchHint();
 
 $('form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!addFields('only') || !addFields('skip')) return;
+  const urlVal = $('url').value.trim();
+  const rawRecords = $('records').value.trim();
+  const rawPages = $('pages').value.trim();
+  if (!urlVal || hasControlChars(urlVal) || urlVal.length > 2000) {
+    setStatus('Enter a valid URL or file path (1-2000 chars, no control characters).', 'err');
+    return;
+  }
+  const maxRecords = /^\d+$/.test(rawRecords) ? Number(rawRecords) : NaN;
+  if (!Number.isInteger(maxRecords) || maxRecords < 1 || maxRecords > 10000) {
+    setStatus('Records must be an integer between 1 and 10000.', 'err');
+    return;
+  }
+  let maxPages = null;
+  if (rawPages) {
+    maxPages = /^\d+$/.test(rawPages) ? Number(rawPages) : NaN;
+    if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 1000) {
+      setStatus('Max pages must be an integer between 1 and 1000.', 'err');
+      return;
+    }
+  }
   $('go').disabled = true; setStatus('Starting…'); $('results').hidden = true;
-  addFields('only'); addFields('skip');          // a name typed but not added yet still counts
   try {
     const body = {
-      url: $('url').value.trim(),
-      max_records: parseInt($('records').value, 10),
-      max_pages: parseInt($('pages').value, 10) || null,
+      url: urlVal,
+      max_records: maxRecords,
+      max_pages: maxPages,
       fields: fieldLists.only.length ? [...fieldLists.only] : null, exclude: [...fieldLists.skip],
       field_match: $('exactfields').checked ? 'exact' : 'llm',
       respect_robots: $('robots').checked, force_browser: $('browser').checked,
@@ -454,12 +499,30 @@ async function loadJobs() {
   } catch (e) { box.textContent = e.message; }
 }
 
+let allowedModelsMap = { '': ['strong', 'fast'] };
+
+function populateModelOptions(provider, currentModel) {
+  const sel = $('cfg-model');
+  const options = allowedModelsMap[provider] || allowedModelsMap[''] || ['strong', 'fast'];
+  sel.replaceChildren();
+  options.forEach(m => sel.append(el('option', { value: m }, m)));
+  sel.value = options.includes(currentModel) ? currentModel : 'strong';
+}
+
+$('cfg-provider').addEventListener('change', () => {
+  populateModelOptions($('cfg-provider').value, $('cfg-model').value);
+});
+
 async function loadSettings() {
   try {
     const s = await api('/api/settings');
+    if (s.allowed_models && typeof s.allowed_models === 'object') {
+      allowedModelsMap = s.allowed_models;
+    }
     const v = s.values || {};
-    $('cfg-provider').value = v.provider || '';
-    $('cfg-model').value = v.model || 'strong';
+    const provider = v.provider || '';
+    $('cfg-provider').value = provider;
+    populateModelOptions(provider, v.model || 'strong');
     $('cfg-delay').value = v.delay_s ?? 1.5;
     $('cfg-llm-timeout').value = v.llm_timeout_s ?? 300;
     $('cfg-http-timeout').value = v.http_timeout_s ?? 30;
@@ -483,22 +546,40 @@ async function loadSettings() {
 
 async function saveSettings() {
   const status = $('settings-status');
+  const parseNum = (id, label, isInt, min, max) => {
+    const raw = $(id).value.trim();
+    if (!raw) throw new Error(`${label} is required.`);
+    const n = Number(raw);
+    if (!Number.isFinite(n) || (isInt && !Number.isInteger(n)) || n < min || n > max) {
+      throw new Error(`${label} must be ${isInt ? 'an integer' : 'a number'} between ${min} and ${max}.`);
+    }
+    return n;
+  };
+  const checkText = (id, label, maxLen, forbidShell) => {
+    const raw = $(id).value;
+    if (hasControlChars(raw)) throw new Error(`${label} must not contain control characters.`);
+    const val = raw.trim();
+    if (!val) throw new Error(`${label} must not be empty.`);
+    if (val.length > maxLen) throw new Error(`${label} must be at most ${maxLen} characters.`);
+    if (forbidShell && /[;&|`$<>]/.test(val)) throw new Error(`${label} contains forbidden shell characters.`);
+    return val;
+  };
   status.className = 'hint';
   status.textContent = 'Saving…';
   try {
     const payload = {
       values: {
         provider: $('cfg-provider').value,
-        model: $('cfg-model').value.trim(),
-        delay_s: parseFloat($('cfg-delay').value),
-        llm_timeout_s: parseInt($('cfg-llm-timeout').value, 10),
-        http_timeout_s: parseFloat($('cfg-http-timeout').value),
-        scroll_pause_ms: parseInt($('cfg-scroll-pause').value, 10),
-        sample_chars: parseInt($('cfg-sample-chars').value, 10),
-        claude_bin: $('cfg-claude-bin').value.trim(),
-        codex_bin: $('cfg-codex-bin').value.trim(),
-        agy_bin: $('cfg-agy-bin').value.trim(),
-        user_agent: $('cfg-ua').value.trim(),
+        model: $('cfg-model').value,
+        delay_s: parseNum('cfg-delay', 'Request delay', false, 0, 60),
+        llm_timeout_s: parseNum('cfg-llm-timeout', 'LLM timeout', true, 5, 3600),
+        http_timeout_s: parseNum('cfg-http-timeout', 'HTTP timeout', false, 1, 300),
+        scroll_pause_ms: parseNum('cfg-scroll-pause', 'Browser scroll pause', true, 0, 30000),
+        sample_chars: parseNum('cfg-sample-chars', 'Max trimmed HTML chars', true, 1000, 250000),
+        claude_bin: checkText('cfg-claude-bin', 'Claude CLI binary', 260, true),
+        codex_bin: checkText('cfg-codex-bin', 'Codex CLI binary', 260, true),
+        agy_bin: checkText('cfg-agy-bin', 'Antigravity CLI binary', 260, true),
+        user_agent: checkText('cfg-ua', 'User-Agent', 500, false),
       },
     };
     await api('/api/settings', {
@@ -528,13 +609,17 @@ async function loadSchemas() {
       row.append(el('span', { className: 'pill' }, s.key));
       const del = el('button', { type: 'button', className: 'secondary', style: 'padding:4px 10px; font-size:12px;' }, 'Forget');
       del.onclick = async () => {
-        await api('/api/schemas?key=' + encodeURIComponent(s.key), { method: 'DELETE' });
-        await loadSchemas();
+        try {
+          await api('/api/schemas?key=' + encodeURIComponent(s.key), { method: 'DELETE' });
+          await loadSchemas();
+        } catch (e) { setStatus('Could not forget schema: ' + e.message, 'err'); }
       };
       row.append(del);
       box.append(row);
     });
-  } catch (_) {}
+  } catch (e) {
+    box.append(el('span', { className: 'hint err' }, 'Could not load schemas: ' + e.message));
+  }
 }
 
 $('toggle-settings').addEventListener('click', () => {
@@ -558,7 +643,7 @@ async function loadPresets() {
     });
     if (prev && presetsCache[prev]) sel.value = prev;
     $('preset-delete').disabled = !sel.value;
-  } catch (_) {}
+  } catch (e) { setStatus('Could not load presets: ' + e.message, 'err'); }
 }
 
 $('preset-select').addEventListener('change', () => {
@@ -584,17 +669,43 @@ $('preset-apply').addEventListener('click', () => {
 
 $('preset-save').addEventListener('click', async () => {
   const name = $('preset-name').value.trim();
-  if (!name) { setStatus('Enter a preset name first.', 'err'); return; }
-  addFields('only'); addFields('skip');
+  if (!name || hasControlChars($('preset-name').value) || name.length > 80) {
+    setStatus('Preset name must be 1-80 characters with no control characters.', 'err');
+    return;
+  }
+  const urlVal = $('url').value.trim();
+  if (hasControlChars($('url').value) || urlVal.length > 2000) {
+    setStatus('Preset URL must be at most 2000 characters with no control characters.', 'err');
+    return;
+  }
+  const rawRecords = $('records').value.trim();
+  let maxRecords = 100;
+  if (rawRecords) {
+    maxRecords = /^\d+$/.test(rawRecords) ? Number(rawRecords) : NaN;
+    if (!Number.isInteger(maxRecords) || maxRecords < 1 || maxRecords > 10000) {
+      setStatus('Records must be an integer between 1 and 10000.', 'err');
+      return;
+    }
+  }
+  const rawPages = $('pages').value.trim();
+  let maxPages = null;
+  if (rawPages) {
+    maxPages = /^\d+$/.test(rawPages) ? Number(rawPages) : NaN;
+    if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 1000) {
+      setStatus('Max pages must be an integer between 1 and 1000.', 'err');
+      return;
+    }
+  }
+  if (!addFields('only') || !addFields('skip')) return;
   try {
     await api('/api/presets', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name,
-        url: $('url').value.trim(),
-        max_records: parseInt($('records').value, 10) || 100,
-        max_pages: parseInt($('pages').value, 10) || null,
+        url: urlVal,
+        max_records: maxRecords,
+        max_pages: maxPages,
         fields: [...fieldLists.only],
         exclude: [...fieldLists.skip],
         field_match: $('exactfields').checked ? 'exact' : 'llm',

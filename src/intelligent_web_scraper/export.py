@@ -42,29 +42,35 @@ def to_csv(rows: list[dict[str, Any]]) -> bytes:
     cols = columns(rows)
     buf = io.StringIO(newline="")
     writer = csv.writer(buf)
-    writer.writerow(cols)
+    writer.writerow([_safe_text(c) for c in cols])
     for row in rows:
         writer.writerow([_safe_text(row.get(c)) for c in cols])
     # BOM so Excel on Windows opens UTF-8 (Polish characters) correctly.
     return b"\xef\xbb\xbf" + buf.getvalue().encode("utf-8")
 
 
+def _xlsx_cell_value(value: Any, illegal_re: Any) -> Any:
+    if isinstance(value, (list, dict)):
+        value = json.dumps(value, ensure_ascii=False)
+    if isinstance(value, str):
+        return illegal_re.sub("", value)[:32_000]
+    return value
+
+
 def to_xlsx(rows: list[dict[str, Any]]) -> bytes:
-    from openpyxl import Workbook  # noqa: PLC0415
-    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE  # noqa: PLC0415
+    from openpyxl import Workbook
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
     cols = columns(rows)
     wb = Workbook()
     ws = wb.active
     ws.title = "Results"
-    ws.append(cols)
+    ws.append([_xlsx_cell_value(c, ILLEGAL_CHARACTERS_RE) for c in cols])
+    for cell in ws[ws.max_row]:
+        if isinstance(cell.value, str):
+            cell.data_type = "s"  # never interpret scraped header names as formulas
     for row in rows:
-        cells = []
-        for c in cols:
-            value = row.get(c)
-            if isinstance(value, str):
-                value = ILLEGAL_CHARACTERS_RE.sub("", value)[:32_000]
-            cells.append(value)
+        cells = [_xlsx_cell_value(row.get(c), ILLEGAL_CHARACTERS_RE) for c in cols]
         ws.append(cells)
         for cell in ws[ws.max_row]:
             if isinstance(cell.value, str):

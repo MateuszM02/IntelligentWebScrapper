@@ -62,9 +62,9 @@ install_git() {
 # cli, name, install (its official install command) and login.
 pick_cli() {
   case "$1" in
-    claude) cli=claude name="Claude CLI" install="curl -fsSL https://claude.ai/install.sh | bash" login="claude auth login" ;;
-    chatgpt) cli=codex name="Codex CLI" install="curl -fsSL https://chatgpt.com/codex/install.sh | sh" login="codex login" ;;
-    antigravity) cli=agy name="Antigravity CLI" install="curl -fsSL https://antigravity.google/cli/install.sh | bash" login="agy login" ;;
+    claude) cli=claude name="Claude CLI" install_url="https://claude.ai/install.sh" install_sh=bash install="curl -fsSL https://claude.ai/install.sh | bash" login="claude auth login" ;;
+    chatgpt) cli=codex name="Codex CLI" install_url="https://chatgpt.com/codex/install.sh" install_sh=sh install="curl -fsSL https://chatgpt.com/codex/install.sh | sh" login="codex login" ;;
+    antigravity) cli=agy name="Antigravity CLI" install_url="https://antigravity.google/cli/install.sh" install_sh=bash install="curl -fsSL https://antigravity.google/cli/install.sh | bash" login="agy login" ;;
     *) return 1 ;;
   esac
 }
@@ -72,7 +72,15 @@ pick_cli() {
 install_cli() {
   if [ -n "${INTELLIGENT_WEB_SCRAPER_LLM_INSTALL_CMD:-}" ]; then sh -c "$INTELLIGENT_WEB_SCRAPER_LLM_INSTALL_CMD"; return; fi
   have curl || { echo "curl is needed to install the $name." >&2; return 1; }
-  sh -c "$install"
+  tmp_inst="$(mktemp)" || return 1
+  if ! curl -fsSL "$install_url" -o "$tmp_inst"; then
+    rm -f "$tmp_inst"
+    return 1
+  fi
+  "$install_sh" "$tmp_inst"
+  rc=$?
+  rm -f "$tmp_inst"
+  return "$rc"
 }
 
 cli_logged_in() {
@@ -191,8 +199,9 @@ EOF
     pwsh_prof="$pwsh_dir/Microsoft.PowerShell_profile.ps1"
     mkdir -p "$pwsh_dir"
     [ -f "$comp_src/intelligent-web-scraper-completer.ps1" ] && cp "$comp_src/intelligent-web-scraper-completer.ps1" "$pwsh_comp"
-    if ! grep -Fq "intelligent-web-scraper-completer.ps1" "$pwsh_prof" 2>/dev/null; then
-      printf '\nif (Test-Path -LiteralPath "%s") { . "%s" }\n' "$pwsh_comp" "$pwsh_comp" >> "$pwsh_prof"
+    if ! grep -Fq "# >>> intelligent-web-scraper completion >>>" "$pwsh_prof" 2>/dev/null; then
+      pwsh_comp_esc="$(printf '%s' "$pwsh_comp" | sed "s/'/''/g")"
+      printf "\n# >>> intelligent-web-scraper completion >>>\nif (Test-Path -LiteralPath '%s') { . '%s' }\n# <<< intelligent-web-scraper completion <<<\n" "$pwsh_comp_esc" "$pwsh_comp_esc" >> "$pwsh_prof"
     fi
   fi
 }
