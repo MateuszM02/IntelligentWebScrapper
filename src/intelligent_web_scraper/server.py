@@ -37,6 +37,7 @@ class JobRequest(BaseModel):
     fields: list[str] | None = None
     exclude: list[str] = []
     field_match: Literal["llm", "exact"] = "llm"     # llm: by meaning (an LLM call); exact: no LLM call
+    login_mode: Literal["window", "fail"] = "window"
     max_records: int = Field(ge=1, le=MAX_RECORDS)             # required: the main limit
     max_pages: int | None = Field(default=None, ge=1, le=1000)  # optional: whichever comes first
     respect_robots: bool = True
@@ -223,6 +224,7 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
             fields=[f.strip() for f in req.fields if f.strip()] if req.fields else None,
             exclude=[f.strip() for f in req.exclude if f.strip()],
             field_match=req.field_match,
+            login_mode=req.login_mode,
             max_pages=req.max_pages,
             max_records=req.max_records,
             respect_robots=req.respect_robots,
@@ -333,6 +335,18 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
     @app.delete("/api/schemas")
     def delete_schema(key: str) -> dict[str, bool]:
         return {"deleted": database.delete_schema(key)}
+
+    @app.get("/api/session")
+    def get_session() -> dict[str, Any]:
+        from .fetch import browser_profile_dir, has_saved_session
+
+        return {"saved": has_saved_session(), "path": str(browser_profile_dir())}
+
+    @app.delete("/api/session")
+    def clear_session() -> dict[str, bool]:
+        from .fetch import clear_browser_session
+
+        return {"cleared": clear_browser_session()}
 
     return app
 

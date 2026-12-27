@@ -6,6 +6,7 @@ import html as html_lib
 import json
 import os
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -34,6 +35,13 @@ class FetchError(RuntimeError):
 
 class BrowserUnavailable(FetchError):
     """Crawl4AI or its Chromium isn't installed / can't start."""
+
+
+class LoginRequiredError(FetchError):
+    """The site requires authentication before its content can be read."""
+
+    def __init__(self, message: str, status: int | None = 401) -> None:
+        super().__init__(message, status=status, browser_may_help=False)
 
 
 @dataclass
@@ -142,6 +150,81 @@ BOT_CHECK_GONE_JS = """() => !!document.body && (document.body.innerText.length 
   + 'iframe[src*="captcha-delivery.com"], [class*="captcha"], .cf-turnstile'))"""
 BOT_CHECK_WAIT_S = 300
 
+_LOGIN_PATH_RE = re.compile(
+    r"/(?:log-?in|sign-?in|auth|sso|oauth|account/login|zaloguj|logowanie)(?:/|$|[?#])",
+    re.IGNORECASE,
+)
+_LOGIN_HOST_RE = re.compile(r"^(?:login|signin|auth|accounts|sso)\.", re.IGNORECASE)
+_PASSWORD_INPUT_RE = re.compile(
+    r"<input\b[^>]*(?:type\s*=\s*[\"']?password\b|autocomplete\s*=\s*[\"']?current-password\b)",
+    re.IGNORECASE,
+)
+_LOGIN_COPY_RE = re.compile(
+    r"(?:sign in to (?:continue|view|access)|log in to (?:continue|view|access)|"
+    r"please (?:sign|log) in|authentication required|zaloguj się(?:,\s*aby|\s+aby)|"
+    r"wymaga(?:ne)? logowani)",
+    re.IGNORECASE,
+)
+GATE_DONE_JS = """() => {
+  if (!document.body) return false;
+  const botEl = document.querySelector(
+    'script[src*="challenges.cloudflare.com"], iframe[src*="challenges.cloudflare.com"], [id^="cf-chl"], '
+    + 'iframe[src*="captcha-delivery.com"], [class*="captcha"], .cf-turnstile'
+  );
+  const textLen = (document.body.innerText || '').length;
+  if (botEl && textLen <= 800) return false;
+  const onLoginPath = /\\/(?:log-?in|sign-?in|auth|sso|oauth|account\\/login|zaloguj|logowanie)(?:\\/|$|[?#])/i.test(location.pathname);
+  const onLoginHost = /^(?:login|signin|auth|accounts|sso)\\./i.test(location.hostname);
+  const hasPassword = !!document.querySelector('input[type="password"], input[autocomplete="current-password"]');
+  if ((onLoginPath || onLoginHost) && textLen <= 2500) return false;
+  if (hasPassword && textLen <= 2500) return false;
+  return true;
+}"""
+
+
+def _is_login_url(url: str) -> bool:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    return bool(_LOGIN_HOST_RE.match(host) or _LOGIN_PATH_RE.search(parsed.path or ""))
+
+
+def looks_like_login_wall(
+    page_html: str,
+    final_url: str,
+    requested_url: str = "",
+    status: int = 200,
+) -> str | None:
+    """Return a short human reason when the page is an authentication gate, else None."""
+    if status == 401:
+        return "HTTP 401 Unauthorized"
+    if requested_url and not _is_login_url(requested_url) and _is_login_url(final_url):
+        return f"redirected to login page ({final_url})"
+    if _PASSWORD_INPUT_RE.search(page_html) and visible_text_len(page_html) < 2500:
+        return "page shows a login form"
+    if visible_text_len(page_html) < 1200 and _LOGIN_COPY_RE.search(page_html):
+        return "page asks to sign in"
+    return None
+
+
+def browser_profile_dir() -> Path:
+    """Persistent Chromium profile directory storing cookies across interactive logins."""
+    return data_dir() / "browser-profile"
+
+
+def has_saved_session() -> bool:
+    """True when a persistent browser profile exists with saved state."""
+    p = browser_profile_dir()
+    return p.is_dir() and any(p.iterdir())
+
+
+def clear_browser_session() -> bool:
+    """Delete the persistent Chromium profile. Returns True if a profile existed."""
+    p = browser_profile_dir()
+    if not p.exists():
+        return False
+    shutil.rmtree(p, ignore_errors=True)
+    return not p.exists()
+
 
 def looks_like_bot_check(page_html: str) -> bool:
     """A short page whose content is a captcha or a "checking your browser" challenge."""
@@ -234,14 +317,47 @@ def _cookie_at_site_root(manager) -> None:  # type: ignore[no-untyped-def]
 
 
 async def _wait_out_bot_check(page, **_):  # type: ignore[no-untyped-def]
-    """After each page load in the window: give the person time to pass a bot check. Unlike Crawl4AI's
-    `wait_for`, Playwright's wait survives the reload / redirect that passing the check causes."""
+    """After each page load in the window: wait for the user to pass a bot check or complete login.
+    Unlike Crawl4AI's `wait_for`, Playwright's wait survives reloads and redirects."""
     try:
-        await page.wait_for_function(BOT_CHECK_GONE_JS, timeout=BOT_CHECK_WAIT_S * 1000, polling=500)
+        await page.wait_for_function(GATE_DONE_JS, timeout=BOT_CHECK_WAIT_S * 1000, polling=500)
         await page.wait_for_load_state("load")
-    except Exception:  # noqa: BLE001, S110 - not passed in time: the caller sees the check page and says so
+    except Exception:  # noqa: BLE001, S110 - not passed in time: the caller sees the gate page and says so
         pass
     return page
+
+
+def open_login_window(url: str, settings: Settings | None = None) -> None:
+    """Open visible persistent Chromium at `url` so the user can log in and reuse cookies later."""
+    from .config import get_settings
+
+    target = validate_url(url)
+    s = settings or get_settings()
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise BrowserUnavailable("Playwright is not installed. Run: intelligent-web-scraper setup") from exc
+    profile = browser_profile_dir()
+    profile.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as p:
+        ctx = p.chromium.launch_persistent_context(
+            str(profile),
+            headless=os.environ.get("INTELLIGENT_WEB_SCRAPER_HIDE_WINDOW") == "1",
+            user_agent=s.user_agent if os.environ.get("INTELLIGENT_WEB_SCRAPER_KEEP_UA") == "1" else None,
+        )
+        try:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.goto(target, wait_until="load", timeout=60_000)
+            while ctx.pages:
+                try:
+                    ctx.pages[0].wait_for_timeout(1000)
+                except Exception:  # noqa: BLE001 - browser/tab closed by user
+                    break
+        finally:
+            try:
+                ctx.close()
+            except Exception:  # noqa: BLE001, S110
+                pass
 
 
 class BrowserFetcher:
@@ -265,8 +381,13 @@ class BrowserFetcher:
             window = {
                 "headless": os.environ.get("INTELLIGENT_WEB_SCRAPER_HIDE_WINDOW") == "1",   # tests
                 "use_persistent_context": True,
-                "user_data_dir": str(data_dir() / "browser-profile"),
+                "user_data_dir": str(browser_profile_dir()),
                 "user_agent": "",    # the browser's own: sites (ceneo.pl) re-challenge the scraper's UA forever
+            }
+        elif has_saved_session() and os.environ.get("INTELLIGENT_WEB_SCRAPER_IGNORE_PROFILE") != "1":
+            window = {
+                "use_persistent_context": True,
+                "user_data_dir": str(browser_profile_dir()),
             }
         self._crawler = AsyncWebCrawler(
             config=BrowserConfig(**{"headless": True, "verbose": False, "user_agent": settings.user_agent, **window})

@@ -20,12 +20,14 @@ from .cli_commands import (
     cmd_doctor,
     cmd_export,
     cmd_history,
+    cmd_login,
     cmd_schemas,
+    cmd_session,
     cmd_setup,
     cmd_update,
     cmd_version,
 )
-from .collect import FIELD_MATCH_MODES, MAX_RECORDS
+from .collect import FIELD_MATCH_MODES, LOGIN_MODES, MAX_RECORDS
 from .config import (
     ENV_MAP,
     PROVIDERS,
@@ -89,6 +91,7 @@ def cmd_scrape(args: argparse.Namespace) -> int:
         fields=[f.strip() for f in args.fields.split(",") if f.strip()] if args.fields else None,
         exclude=[f.strip() for f in (args.exclude or "").split(",") if f.strip()],
         field_match=args.field_match,
+        login_mode=args.login_mode,
         max_pages=args.max_pages,
         max_records=args.max_records,
         respect_robots=not args.no_robots,
@@ -362,6 +365,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-pages", type=_positive, default=None, metavar="P",
         help="Optional page limit (default: none). Scraping stops at whichever limit comes first",
     )
+    scrape.add_argument(
+        "--login-mode", choices=LOGIN_MODES, default="window",
+        help="What to do on a login wall: window (open persistent browser to sign in) or fail (abort with 0 AI calls)",
+    )
     scrape.add_argument("--format", choices=["csv", "json", "xlsx"], default="csv")
     scrape.add_argument("-o", "--output", help="Output file (default: intelligent-web-scraper-<id>.<ext>)")
     scrape.add_argument("--browser", action="store_true", help="Always use the headless browser")
@@ -408,6 +415,15 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("setup", help="Download Chromium for the browser tier").set_defaults(func=cmd_setup)
     sub.add_parser("doctor", help="Check the installation").set_defaults(func=cmd_doctor)
 
+    login = sub.add_parser("login", help="Open persistent browser window to sign in to a site once")
+    login.add_argument("url", help="Login page or protected URL to open")
+    login.set_defaults(func=cmd_login)
+
+    sess = sub.add_parser("session", help="Inspect or clear the saved persistent browser session")
+    sess.add_argument("action", nargs="?", default="status", choices=["status", "clear"], help="Action (default: status)")
+    sess.add_argument("--json", action="store_true", help="Emit JSON output")
+    sess.set_defaults(func=cmd_session)
+
     provider = sub.add_parser("provider", help="Choose the AI: claude, chatgpt or antigravity (asks when not given)")
     provider.add_argument("name", nargs="?", help="claude, chatgpt or antigravity")
     provider.add_argument("--show", action="store_true", help="Print the chosen one ('' if none)")
@@ -446,7 +462,7 @@ def main(argv: list[str] | None = None) -> int:
         args = parser.parse_args(["serve", *raw_argv])
     skip_update_warn = {
         cmd_doctor, cmd_ask, cmd_provider, cmd_update, cmd_version, cmd_completion,
-        cmd_config, cmd_schemas, cmd_history, cmd_export,
+        cmd_config, cmd_schemas, cmd_history, cmd_export, cmd_session,
     }
     if args.func not in skip_update_warn:   # doctor/version report it themselves; ask/completion are for scripts
         warn_if_outdated()

@@ -342,6 +342,46 @@ def cmd_completion(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_login(args: argparse.Namespace) -> int:
+    """Open visible persistent Chromium at a URL so the user can sign in and save cookies."""
+    from .fetch import FetchError, open_login_window
+
+    print(f"Opening browser window for {args.url}. Sign in, then close the browser window when done…")
+    try:
+        open_login_window(args.url, get_settings())
+    except FetchError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nLogin window closed.")
+    print("Browser session saved.")
+    return 0
+
+
+def cmd_session(args: argparse.Namespace) -> int:
+    """Inspect or clear the saved persistent browser session (cookies/localStorage)."""
+    from .fetch import browser_profile_dir, clear_browser_session, has_saved_session
+
+    act = (args.action or "status").lower()
+    if act == "status":
+        saved = has_saved_session()
+        path = str(browser_profile_dir())
+        if args.json:
+            print(json.dumps({"saved": saved, "path": path}))
+        else:
+            print(f"Browser session: {'saved' if saved else 'none'} ({path})")
+        return 0
+    if act == "clear":
+        cleared = clear_browser_session()
+        if args.json:
+            print(json.dumps({"cleared": cleared}))
+        else:
+            print("Cleared saved browser session." if cleared else "No saved browser session to clear.")
+        return 0
+    print(f"Error: unknown session action '{act}'. Use status or clear.", file=sys.stderr)
+    return 2
+
+
 def _interactive() -> bool:
     """A person can answer. On Windows NUL counts as a tty too, so there it must be a real console."""
     if not sys.stdin.isatty():

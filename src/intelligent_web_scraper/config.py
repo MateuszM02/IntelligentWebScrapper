@@ -329,6 +329,9 @@ def save_preset(name: str, preset: dict[str, Any]) -> list[str]:
     field_match = preset.get("field_match", "llm")
     if field_match not in ("llm", "exact"):
         return ["field_match must be 'llm' or 'exact'"]
+    login_mode = preset.get("login_mode", "window")
+    if login_mode not in ("window", "fail"):
+        return ["login_mode must be 'window' or 'fail'"]
 
     raw_records = preset.get("max_records", 100)
     if raw_records is None:
@@ -348,6 +351,7 @@ def save_preset(name: str, preset: dict[str, Any]) -> list[str]:
         "fields": clean_fields,
         "exclude": clean_exclude,
         "field_match": field_match,
+        "login_mode": login_mode,
         "respect_robots": bool(preset.get("respect_robots", True)),
         "force_browser": bool(preset.get("force_browser", False)),
     }

@@ -16,6 +16,8 @@ The crawl stops at the record limit, the page limit (if set), or when nothing ne
 """
 from __future__ import annotations
 
+import os
+import sys
 import threading
 import time
 from collections import defaultdict
@@ -34,17 +36,27 @@ from .fetch import (
     BrowserUnavailable,
     Fetcher,
     FetchError,
+    LoginRequiredError,
     Page,
     Progressive,
     ProgressiveInfo,
     host_key,
     looks_like_bot_check,
     looks_like_js_shell,
+    looks_like_login_wall,
     read_progressive_info,
     robots_rules,
 )
 from .pagination import Candidate, Paginator, looks_unfinished
 from .structured import rows_from_captured
+
+
+def _can_open_window() -> bool:
+    if os.environ.get("INTELLIGENT_WEB_SCRAPER_NON_INTERACTIVE") == "1":
+        return False
+    if sys.platform.startswith("linux") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return False
+    return True
 
 FetcherFactory = Callable[[str, Settings], Fetcher]
 Log = Callable[[str], None]
@@ -423,10 +435,33 @@ class WebCrawl:
                 "try again later, with fewer pages."
             )
 
+    def _handle_login_wall(self, tier: str, url: str, reason: str) -> Page:
+        if self.pages:
+            raise SiteRefused(
+                f"Stopped: login required ({reason}) after {self.pages} page(s); records so far are kept."
+            )
+        if tier == "http":
+            raise FetchError(f"login required ({reason})", status=401)
+        if getattr(self._fetchers["browser"], "visible", False):
+            raise LoginRequiredError(
+                f"Login was not completed ({reason}). Sign in with: intelligent-web-scraper login \"{self.url}\""
+            )
+        if self.opts.login_mode == "fail" or not _can_open_window():
+            raise LoginRequiredError(
+                f"Login required ({reason}). Sign in once with: "
+                f"intelligent-web-scraper login \"{self.url}\" (or use --login-mode window)."
+            )
+        self.log(
+            f"Login required ({reason}). Opening a browser window: sign in there and leave the window open; "
+            f"the scrape continues automatically (waits up to {BOT_CHECK_WAIT_S // 60} minutes)."
+        )
+        self._fetchers.pop("browser").close()
+        self._fetchers["browser"] = self._factory("window", self.settings)
+        return self._get("browser", url)
+
     def _get(self, tier: str, url: str) -> Page:
-        """Fetch `url`, paced. A refusal stops the job (see `_refused`). A bot check (captcha) page is
-        a refusal over HTTP or after page 1; on page 1 in the headless browser it opens a browser
-        window, which then serves as the browser for the rest of the job."""
+        """Fetch `url`, paced. A refusal stops the job (see `_refused`). A bot check (captcha) or login wall
+        is handled cleanly: escalating to the persistent-profile window on page 1 when allowed, or failing fast."""
         self._pause()
         try:
             page = self._fetcher(tier).fetch(url)
@@ -434,6 +469,9 @@ class WebCrawl:
             self._refused(exc.status, browser=tier != "http")
             raise
         if not looks_like_bot_check(page.html):
+            login_reason = looks_like_login_wall(page.html, page.url, url, page.status)
+            if login_reason:
+                return self._handle_login_wall(tier, url, login_reason)
             if not getattr(self._fetcher(tier), "visible", False):   # the window's status is the check's
                 self._refused(page.status, browser=tier != "http")
             return page

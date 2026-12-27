@@ -12,6 +12,7 @@ from .links import with_offer_url
 URL_FIELDS = ("url", "link", "apply_url", "href")
 MAX_RECORDS = 10_000          # upper bound for the record limit (UI / API)
 FIELD_MATCH_MODES = ("llm", "exact")
+LOGIN_MODES = ("window", "fail")
 
 # (requested names, column names) -> {requested name: [matching column names]}
 FieldMatcher = Callable[[list[str], list[str]], dict[str, list[str]]]
@@ -30,6 +31,7 @@ class ScrapeOptions:
     respect_robots: bool = True
     force_browser: bool = False
     regenerate_schema: bool = False
+    login_mode: str = "window"
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)

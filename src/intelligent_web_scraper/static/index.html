@@ -151,6 +151,10 @@
       </div>
     </div>
     <div id="settings-status" class="hint" style="margin-top:10px;"></div>
+    <div class="row" style="align-items:center; margin-top:10px;">
+      <span id="session-status" class="hint" style="margin:0;">Browser session: checking…</span>
+      <button id="session-clear" type="button" class="secondary" style="padding:4px 10px; font-size:12px;">Clear session</button>
+    </div>
     <details style="margin-top:14px;">
       <summary>Cached site schemas (reuse avoids LLM calls)</summary>
       <div id="schemas-list" style="margin-top:8px;"></div>
@@ -193,6 +197,13 @@
         <div>
           <label class="check"><input id="exactfields" type="checkbox" aria-describedby="exactfields-hint"> Only exact matches</label>
           <div class="hint" id="exactfields-hint">Field names are matched by meaning: "pay" also finds "salary". Uses an LLM call (the AI you chose) when a name is not an exact column name.</div>
+        </div>
+        <div>
+          <label for="login-mode">When a site requires login</label>
+          <select id="login-mode" style="width:100%;">
+            <option value="window">Open browser window to log in (saves session)</option>
+            <option value="fail">Fail immediately (0 AI calls)</option>
+          </select>
         </div>
         <div>
           <label class="check"><input id="robots" type="checkbox" checked> Respect robots.txt</label>
@@ -482,6 +493,7 @@ $('form').addEventListener('submit', async (e) => {
       max_pages: maxPages,
       fields: fieldLists.only.length ? [...fieldLists.only] : null, exclude: [...fieldLists.skip],
       field_match: $('exactfields').checked ? 'exact' : 'llm',
+      login_mode: $('login-mode').value,
       respect_robots: $('robots').checked, force_browser: $('browser').checked,
       regenerate_schema: $('regen').checked,
     };
@@ -637,10 +649,27 @@ async function loadSchemas() {
 $('toggle-settings').addEventListener('click', () => {
   const card = $('settings-card');
   card.hidden = !card.hidden;
-  if (!card.hidden) { loadSettings(); loadSchemas(); }
+  if (!card.hidden) { loadSettings(); loadSchemas(); loadSessionStatus(); }
 });
-$('settings-reload').addEventListener('click', () => { loadSettings(); loadSchemas(); });
+$('settings-reload').addEventListener('click', () => { loadSettings(); loadSchemas(); loadSessionStatus(); });
 $('settings-save').addEventListener('click', saveSettings);
+
+async function loadSessionStatus() {
+  const elStatus = $('session-status');
+  if (!elStatus) return;
+  try {
+    const s = await api('/api/session');
+    elStatus.textContent = s.saved ? 'Browser session: saved (reused for gated sites)' : 'Browser session: none saved';
+    $('session-clear').disabled = !s.saved;
+  } catch (e) { elStatus.textContent = 'Browser session: unavailable (' + e.message + ')'; }
+}
+$('session-clear').addEventListener('click', async () => {
+  try {
+    await api('/api/session', { method: 'DELETE' });
+    await loadSessionStatus();
+    setStatus('Cleared saved browser session.', 'ok');
+  } catch (e) { setStatus('Could not clear session: ' + e.message, 'err'); }
+});
 
 let presetsCache = {};
 
@@ -673,6 +702,7 @@ $('preset-apply').addEventListener('click', () => {
   fieldLists.skip = [...(p.exclude || [])];
   renderFieldList('only'); renderFieldList('skip');
   $('exactfields').checked = p.field_match === 'exact';
+  $('login-mode').value = p.login_mode === 'fail' ? 'fail' : 'window';
   renderFieldMatchHint();
   $('robots').checked = p.respect_robots !== false;
   $('browser').checked = !!p.force_browser;
@@ -721,6 +751,7 @@ $('preset-save').addEventListener('click', async () => {
         fields: [...fieldLists.only],
         exclude: [...fieldLists.skip],
         field_match: $('exactfields').checked ? 'exact' : 'llm',
+        login_mode: $('login-mode').value,
         respect_robots: $('robots').checked,
         force_browser: $('browser').checked,
       }),
