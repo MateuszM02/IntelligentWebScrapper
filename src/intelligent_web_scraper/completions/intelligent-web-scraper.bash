@@ -8,9 +8,9 @@ _intelligent_web_scraper_complete() {
   fi
   cmd="${COMP_WORDS[1]:-}"
 
-  local commands="help version update serve scrape links config schemas history export provider setup doctor ask completion"
+  local commands="help version update serve scrape links config schemas history export provider setup doctor login session ask completion"
   local config_actions="list get set reset"
-  local config_keys="provider model claude_bin codex_bin agy_bin llm_timeout_s delay_s http_timeout_s scroll_pause_ms user_agent sample_chars"
+  local config_keys="provider model claude_bin codex_bin agy_bin llm_timeout_s delay_s http_timeout_s scroll_pause_ms user_agent accept_language sample_chars"
   local schema_actions="list inspect clear"
   local history_actions="list show"
 
@@ -27,10 +27,11 @@ _intelligent_web_scraper_complete() {
       case "$prev" in
         --format) COMPREPLY=( $(compgen -W "csv json xlsx" -- "$cur") ); return 0 ;;
         --field-match) COMPREPLY=( $(compgen -W "llm exact" -- "$cur") ); return 0 ;;
+        --login-mode) COMPREPLY=( $(compgen -W "window fail" -- "$cur") ); return 0 ;;
         -o|--output) COMPREPLY=( $(compgen -f -- "$cur") ); return 0 ;;
       esac
       if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "-n --max-records --max-pages --fields --exclude --field-match --format -o --output --browser --no-robots --regenerate" -- "$cur") )
+        COMPREPLY=( $(compgen -W "-n --max-records --max-pages --fields --exclude --field-match --login-mode --dry-run --format -o --output --browser --no-robots --regenerate" -- "$cur") )
       elif [ "$COMP_CWORD" -eq 2 ]; then
         COMPREPLY=( $(compgen -f -- "$cur") )
       fi
@@ -97,6 +98,13 @@ _intelligent_web_scraper_complete() {
         COMPREPLY=( $(compgen -W "fast strong" -- "$cur") )
       elif [[ "$cur" == -* ]]; then
         COMPREPLY=( $(compgen -W "--model --system --timeout" -- "$cur") )
+      fi
+      ;;
+    session)
+      if [[ "$cur" == -* ]]; then
+        COMPREPLY=( $(compgen -W "--json" -- "$cur") )
+      elif [ "$COMP_CWORD" -eq 2 ]; then
+        COMPREPLY=( $(compgen -W "status clear" -- "$cur") )
       fi
       ;;
     completion)

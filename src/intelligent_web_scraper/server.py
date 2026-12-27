@@ -146,66 +146,7 @@ def _browser_status() -> dict[str, Any]:
     return {"ok": False, "detail": "Chromium is missing. Run: intelligent-web-scraper setup"}
 
 
-def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> FastAPI:
-    database = db or Database()
-    database.fail_stale_jobs()
-    _cleanup_uploads()
-    runner = pipeline or Pipeline(database)
-    pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="scrape")
-    cancels_lock = threading.Lock()
-    active_cancels: dict[str, threading.Event] = {}
-
-    def _run_job(job_id: str, options: ScrapeOptions, ev: threading.Event) -> None:
-        try:
-            runner.run(job_id, options, cancel_event=ev)
-        except TypeError:
-            runner.run(job_id, options)
-        finally:
-            with cancels_lock:
-                active_cancels.pop(job_id, None)
-
-    @asynccontextmanager
-    async def lifespan(_: FastAPI):  # type: ignore[no-untyped-def]
-        yield
-        pool.shutdown(wait=False, cancel_futures=True)
-
-    app = FastAPI(
-        title="IntelligentWebScraper", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
-    )
-
-    @app.exception_handler(RequestValidationError)
-    async def validation_error_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
-        msgs = []
-        for err in exc.errors():
-            loc = ".".join(str(p) for p in err.get("loc", ()) if p != "body")
-            msg = str(err.get("msg", "Invalid input")).removeprefix("Value error, ")
-            msgs.append(f"{loc}: {msg}" if loc else msg)
-        return JSONResponse({"detail": "; ".join(msgs) or "Invalid request"}, status_code=422)
-
-    @app.exception_handler(Exception)
-    async def unhandled_error_handler(_: Request, _exc: Exception) -> JSONResponse:
-        return JSONResponse({"detail": "Internal server error"}, status_code=500)
-
-    @app.middleware("http")
-    async def local_only(request: Request, call_next):  # type: ignore[no-untyped-def]
-        # Blocks DNS-rebinding and cross-site requests from web pages you visit.
-        host = request.headers.get("host", "").strip()
-        if _hostname(host) not in LOCAL_HOSTS:
-            return JSONResponse({"detail": "Forbidden host"}, status_code=403)
-        origin = request.headers.get("origin")
-        if origin and origin.split("://", 1)[-1].rstrip("/").lower() != host.lower():
-            return JSONResponse({"detail": "Forbidden origin"}, status_code=403)
-        resp = await call_next(request)
-        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
-        resp.headers.setdefault("X-Frame-Options", "DENY")
-        resp.headers.setdefault("Referrer-Policy", "no-referrer")
-        resp.headers.setdefault(
-            "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
-        )
-        return resp
-
+def _register_meta_routes(app: FastAPI) -> None:
     @app.get("/")
     def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})
@@ -237,6 +178,24 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
             raise HTTPException(status_code=400, detail="; ".join(errors))
         invalidate_llm_status_cache()
         return config.settings_payload()
+
+
+def _register_job_routes(
+    app: FastAPI,
+    database: Database,
+    runner: Pipeline,
+    pool: ThreadPoolExecutor,
+    cancels_lock: threading.Lock,
+    active_cancels: dict[str, threading.Event],
+) -> None:
+    def _run_job(job_id: str, options: ScrapeOptions, ev: threading.Event) -> None:
+        try:
+            runner.run(job_id, options, cancel_event=ev)
+        except TypeError:
+            runner.run(job_id, options)
+        finally:
+            with cancels_lock:
+                active_cancels.pop(job_id, None)
 
     @app.post("/api/jobs")
     def create_job(req: JobRequest) -> dict[str, str]:
@@ -373,6 +332,8 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
             headers={"Content-Disposition": f'attachment; filename="intelligent-web-scraper-{job_id}.{ext}"'},
         )
 
+
+def _register_preset_and_schema_routes(app: FastAPI, database: Database) -> None:
     @app.get("/api/presets")
     def list_presets_api() -> dict[str, Any]:
         return config.load_presets()
@@ -422,6 +383,61 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
 
         return {"cleared": clear_browser_session()}
 
+
+def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> FastAPI:
+    database = db or Database()
+    database.fail_stale_jobs()
+    _cleanup_uploads()
+    runner = pipeline or Pipeline(database)
+    pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="scrape")
+    cancels_lock = threading.Lock()
+    active_cancels: dict[str, threading.Event] = {}
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):  # type: ignore[no-untyped-def]
+        yield
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    app = FastAPI(
+        title="IntelligentWebScraper", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
+    )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
+        msgs = []
+        for err in exc.errors():
+            loc = ".".join(str(p) for p in err.get("loc", ()) if p != "body")
+            msg = str(err.get("msg", "Invalid input")).removeprefix("Value error, ")
+            msgs.append(f"{loc}: {msg}" if loc else msg)
+        return JSONResponse({"detail": "; ".join(msgs) or "Invalid request"}, status_code=422)
+
+    @app.exception_handler(Exception)
+    async def unhandled_error_handler(_: Request, _exc: Exception) -> JSONResponse:
+        return JSONResponse({"detail": "Internal server error"}, status_code=500)
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next):  # type: ignore[no-untyped-def]
+        # Blocks DNS-rebinding and cross-site requests from web pages you visit.
+        host = request.headers.get("host", "").strip()
+        if _hostname(host) not in LOCAL_HOSTS:
+            return JSONResponse({"detail": "Forbidden host"}, status_code=403)
+        origin = request.headers.get("origin")
+        if origin and origin.split("://", 1)[-1].rstrip("/").lower() != host.lower():
+            return JSONResponse({"detail": "Forbidden origin"}, status_code=403)
+        resp = await call_next(request)
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        resp.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+        )
+        return resp
+
+    _register_meta_routes(app)
+    _register_job_routes(app, database, runner, pool, cancels_lock, active_cancels)
+    _register_preset_and_schema_routes(app, database)
     return app
 
 

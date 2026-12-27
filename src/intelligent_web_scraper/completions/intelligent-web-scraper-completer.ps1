@@ -4,16 +4,16 @@ Register-ArgumentCompleter -Native -CommandName @('intelligent-web-scraper', 'in
 
     $commands = @(
         'help', 'version', 'update', 'serve', 'scrape', 'links',
-        'config', 'schemas', 'history', 'export', 'provider', 'setup', 'doctor', 'ask', 'completion'
+        'config', 'schemas', 'history', 'export', 'provider', 'setup', 'doctor', 'login', 'session', 'ask', 'completion'
     )
     $configActions = @('list', 'get', 'set', 'reset')
     $configKeys = @(
         'provider', 'model', 'claude_bin', 'codex_bin', 'agy_bin', 'llm_timeout_s',
-        'delay_s', 'http_timeout_s', 'scroll_pause_ms', 'user_agent', 'sample_chars'
+        'delay_s', 'http_timeout_s', 'scroll_pause_ms', 'user_agent', 'accept_language', 'sample_chars'
     )
     $flagsByCmd = @{
         'serve'   = @('--port', '--no-browser')
-        'scrape'  = @('-n', '--max-records', '--max-pages', '--fields', '--exclude', '--field-match', '--format', '-o', '--output', '--browser', '--no-robots', '--regenerate')
+        'scrape'  = @('-n', '--max-records', '--max-pages', '--fields', '--exclude', '--field-match', '--login-mode', '--dry-run', '--format', '-o', '--output', '--browser', '--no-robots', '--regenerate')
         'links'   = @('-o', '--output', '--browser', '--no-robots')
         'update'  = @('--dry-run', '--force')
         'version' = @('--offline', '--json')
@@ -22,6 +22,7 @@ Register-ArgumentCompleter -Native -CommandName @('intelligent-web-scraper', 'in
         'history' = @('--limit', '--json')
         'export'  = @('--format', '-o', '--output')
         'provider'= @('--show')
+        'session' = @('--json')
         'ask'     = @('--model', '--system', '--timeout')
     }
 
@@ -41,6 +42,8 @@ Register-ArgumentCompleter -Native -CommandName @('intelligent-web-scraper', 'in
         $candidates = @('csv', 'json', 'xlsx')
     } elseif ($prev -eq '--field-match') {
         $candidates = @('llm', 'exact')
+    } elseif ($prev -eq '--login-mode') {
+        $candidates = @('window', 'fail')
     } elseif ($prev -eq '--model') {
         $candidates = @('fast', 'strong')
     } elseif ($wordToComplete -like '-*') {
@@ -61,6 +64,9 @@ Register-ArgumentCompleter -Native -CommandName @('intelligent-web-scraper', 'in
             }
             'provider' {
                 if ($argIdx -eq 2) { $candidates = @('claude', 'chatgpt', 'antigravity') }
+            }
+            'session' {
+                if ($argIdx -eq 2) { $candidates = @('status', 'clear') }
             }
             'completion' {
                 if ($argIdx -eq 2) { $candidates = @('zsh', 'bash', 'pwsh') }

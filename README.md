@@ -264,6 +264,7 @@ Click **Settings** in the localhost web UI (`intelligent-web-scraper` or `intell
 | `INTELLIGENT_WEB_SCRAPER_HTTP_TIMEOUT` | `30` | Seconds for one HTTP page request |
 | `INTELLIGENT_WEB_SCRAPER_SAMPLE_CHARS` | `60000` | Max trimmed HTML chars sent to AI for schema generation |
 | `INTELLIGENT_WEB_SCRAPER_UA` | Chrome-like UA | `User-Agent` header sent on HTTP and `robots.txt` requests |
+| `INTELLIGENT_WEB_SCRAPER_ACCEPT_LANGUAGE` | `en,pl;q=0.8` | `Accept-Language` header sent on HTTP requests |
 | `INTELLIGENT_WEB_SCRAPER_HOME` | OS app-data | Where the database and settings live |
 | `INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS` | `1200` | Wait after each click / scroll for new items to appear |
 | `INTELLIGENT_WEB_SCRAPER_SKIP_BROWSER` | unset | `1` = installer skips the Chromium download |
@@ -283,7 +284,9 @@ Click **Settings** in the localhost web UI (`intelligent-web-scraper` or `intell
   runs via `agy` in an empty folder with slash commands disabled and API keys stripped.
 - CSV / Excel exports neutralise cells starting with `=`, `+`, `@`, `-` so scraped text can't run as a formula.
 - `robots.txt` is respected by default (a checkbox turns it off): checked for every page, and its
-  `Crawl-delay` is kept if it asks for more than the delay above.
+  `Crawl-delay` is kept (capped at 60 s).
+- **Login-gated sites:** Detects HTTP 401, redirects to login URLs, short-page password forms, and EN/PL sign-in walls with 0 AI calls. By default (`--login-mode window`) it opens a persistent Chromium window so you can sign in once and reuse the saved session on later runs; `--login-mode fail` aborts immediately. Manage the saved session with `intelligent-web-scraper login <url>`, `intelligent-web-scraper session [status|clear]`, or in **Settings**.
+- **Job control & preview:** Stop running jobs (`POST /api/jobs/{id}/cancel`), delete finished jobs (`DELETE /api/jobs/{id}`), export filtered/ordered subsets (`?q=&cols=`) or **Copy TSV**, and preview page 1 with 0 AI calls (`intelligent-web-scraper scrape <url> -n 5 --dry-run` / `POST /api/preview`).
 - **Stops instead of pushing on.** Requests to one site are spaced by the delay, also across jobs
   running at once. The first sign a site objects ends the job and keeps what was collected: HTTP 429
   or 503, a refusal (401 / 403) of the browser, or a bot check (captcha) after page 1. A page refused

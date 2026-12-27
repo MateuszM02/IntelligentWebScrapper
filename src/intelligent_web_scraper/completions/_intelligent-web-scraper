@@ -1,7 +1,7 @@
 #compdef intelligent-web-scraper intelligentWebScraper
 
 _intelligent_web_scraper() {
-  local -a commands config_actions config_keys schema_actions history_actions shells formats match_modes model_tiers providers flags
+  local -a commands config_actions config_keys schema_actions history_actions session_actions shells formats match_modes login_modes model_tiers providers flags
 
   commands=(
     'help:show all commands and usage'
@@ -17,6 +17,8 @@ _intelligent_web_scraper() {
     'provider:choose AI provider (claude, chatgpt, or antigravity)'
     'setup:download Chromium for the browser tier'
     'doctor:check AI provider, Chromium, and version status'
+    'login:open persistent browser window to sign in once'
+    'session:inspect or clear saved persistent browser session'
     'ask:send one prompt on stdin and print JSON reply'
     'completion:print zsh, bash, or pwsh completion script'
   )
@@ -39,6 +41,7 @@ _intelligent_web_scraper() {
     'http_timeout_s:HTTP request timeout in seconds (1-300)'
     'scroll_pause_ms:browser scroll pause in ms (0-30000)'
     'user_agent:HTTP User-Agent string'
+    'accept_language:HTTP Accept-Language header'
     'sample_chars:max HTML characters sent to AI (1000-250000)'
   )
 
@@ -53,9 +56,15 @@ _intelligent_web_scraper() {
     'show:show details and logs for a job id'
   )
 
+  session_actions=(
+    'status:show saved persistent browser session status'
+    'clear:delete saved persistent browser session'
+  )
+
   shells=('zsh:Zsh completion script' 'bash:Bash completion script' 'pwsh:PowerShell completion script')
   formats=('csv:Comma-separated values' 'json:JSON array' 'xlsx:Excel workbook')
   match_modes=('llm:exact match first then AI fallback' 'exact:exact column names only, no LLM')
+  login_modes=('window:open visible browser window when login-walled' 'fail:stop immediately when login-walled')
   model_tiers=('fast:fast model tier' 'strong:strong model tier')
   providers=('claude:Claude CLI subscription' 'chatgpt:Codex CLI subscription' 'antigravity:Antigravity CLI Google Pro pool')
 
@@ -88,6 +97,7 @@ _intelligent_web_scraper() {
       case "$prev" in
         --format) _describe -t formats 'output format' formats; return ;;
         --field-match) _describe -t match_modes 'field matching mode' match_modes; return ;;
+        --login-mode) _describe -t login_modes 'login wall handling' login_modes; return ;;
         -o|--output) _files; return ;;
       esac
       if [[ "$cur" == -* ]]; then
@@ -98,12 +108,14 @@ _intelligent_web_scraper() {
           '--fields:mandatory columns (comma-separated)'
           '--exclude:excluded columns (comma-separated)'
           '--field-match:llm or exact'
+          '--login-mode:window or fail'
           '--format:csv, json, or xlsx'
           '-o:output file path'
           '--output:output file path'
           '--browser:always use headless browser'
           '--no-robots:ignore robots.txt'
           '--regenerate:force fresh AI schema'
+          '--dry-run:preview page 1 without running AI or saving items'
         )
         _describe -t flags 'scrape flag' flags
       elif (( CURRENT == 3 )); then
@@ -198,6 +210,15 @@ _intelligent_web_scraper() {
       if (( CURRENT == 3 )); then
         _describe -t shells 'shell' shells
       fi
+      ;;
+    session)
+      if [[ "$cur" == -* ]]; then
+        _describe -t flags 'session flag' ('--json:emit JSON output')
+      elif (( CURRENT == 3 )); then
+        _describe -t actions 'session action' session_actions
+      fi
+      ;;
+    login)
       ;;
     setup|doctor|help)
       ;;

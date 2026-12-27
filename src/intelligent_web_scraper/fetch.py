@@ -6,7 +6,6 @@ import html as html_lib
 import json
 import os
 import re
-import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,7 +17,18 @@ from urllib.robotparser import RobotFileParser
 import httpx
 from lxml import html as lxml_html
 
-from .config import Settings, data_dir
+from .auth import (
+    _LOGIN_COPY_RE,
+    _PASSWORD_INPUT_RE,
+    GATE_DONE_JS,
+    browser_profile_dir,
+    clear_browser_session,  # noqa: F401  (re-exported for server/cli/tests)
+    has_saved_session,
+)
+from .auth import (
+    is_login_url as _is_login_url,
+)
+from .config import Settings
 
 
 class FetchError(RuntimeError):
@@ -152,43 +162,6 @@ BOT_CHECK_GONE_JS = """() => !!document.body && (document.body.innerText.length 
   + 'iframe[src*="captcha-delivery.com"], [class*="captcha"], .cf-turnstile'))"""
 BOT_CHECK_WAIT_S = 300
 
-_LOGIN_PATH_RE = re.compile(
-    r"/(?:log-?in|sign-?in|auth|sso|oauth|account/login|zaloguj|logowanie)(?:/|$|[?#])",
-    re.IGNORECASE,
-)
-_LOGIN_HOST_RE = re.compile(r"^(?:login|signin|auth|accounts|sso)\.", re.IGNORECASE)
-_PASSWORD_INPUT_RE = re.compile(
-    r"<input\b[^>]*(?:type\s*=\s*[\"']?password\b|autocomplete\s*=\s*[\"']?current-password\b)",
-    re.IGNORECASE,
-)
-_LOGIN_COPY_RE = re.compile(
-    r"(?:sign in to (?:continue|view|access)|log in to (?:continue|view|access)|"
-    r"please (?:sign|log) in|authentication required|zaloguj się(?:,\s*aby|\s+aby)|"
-    r"wymaga(?:ne)? logowani)",
-    re.IGNORECASE,
-)
-GATE_DONE_JS = """() => {
-  if (!document.body) return false;
-  const botEl = document.querySelector(
-    'script[src*="challenges.cloudflare.com"], iframe[src*="challenges.cloudflare.com"], [id^="cf-chl"], '
-    + 'iframe[src*="captcha-delivery.com"], [class*="captcha"], .cf-turnstile'
-  );
-  const textLen = (document.body.innerText || '').length;
-  if (botEl && textLen <= 800) return false;
-  const onLoginPath = /\\/(?:log-?in|sign-?in|auth|sso|oauth|account\\/login|zaloguj|logowanie)(?:\\/|$|[?#])/i.test(location.pathname);
-  const onLoginHost = /^(?:login|signin|auth|accounts|sso)\\./i.test(location.hostname);
-  const hasPassword = !!document.querySelector('input[type="password"], input[autocomplete="current-password"]');
-  if ((onLoginPath || onLoginHost) && textLen <= 2500) return false;
-  if (hasPassword && textLen <= 2500) return false;
-  return true;
-}"""
-
-
-def _is_login_url(url: str) -> bool:
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    return bool(_LOGIN_HOST_RE.match(host) or _LOGIN_PATH_RE.search(parsed.path or ""))
-
 
 def looks_like_login_wall(
     page_html: str,
@@ -206,26 +179,6 @@ def looks_like_login_wall(
     if visible_text_len(page_html) < 1200 and _LOGIN_COPY_RE.search(page_html):
         return "page asks to sign in"
     return None
-
-
-def browser_profile_dir() -> Path:
-    """Persistent Chromium profile directory storing cookies across interactive logins."""
-    return data_dir() / "browser-profile"
-
-
-def has_saved_session() -> bool:
-    """True when a persistent browser profile exists with saved state."""
-    p = browser_profile_dir()
-    return p.is_dir() and any(p.iterdir())
-
-
-def clear_browser_session() -> bool:
-    """Delete the persistent Chromium profile. Returns True if a profile existed."""
-    p = browser_profile_dir()
-    if not p.exists():
-        return False
-    shutil.rmtree(p, ignore_errors=True)
-    return not p.exists()
 
 
 def looks_like_bot_check(page_html: str) -> bool:

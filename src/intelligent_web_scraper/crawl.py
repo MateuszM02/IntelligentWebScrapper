@@ -16,8 +16,6 @@ The crawl stops at the record limit, the page limit (if set), or when nothing ne
 """
 from __future__ import annotations
 
-import os
-import sys
 import threading
 import time
 from collections import defaultdict
@@ -26,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
+from .auth import can_open_window as _can_open_window
 from .collect import Collector, ScrapeOptions, row_key
 from .config import Settings
 from .errors import JobCancelled, UserError
@@ -49,14 +48,6 @@ from .fetch import (
 )
 from .pagination import Candidate, Paginator, looks_unfinished
 from .structured import rows_from_captured
-
-
-def _can_open_window() -> bool:
-    if os.environ.get("INTELLIGENT_WEB_SCRAPER_NON_INTERACTIVE") == "1":
-        return False
-    if sys.platform.startswith("linux") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        return False
-    return True
 
 FetcherFactory = Callable[[str, Settings], Fetcher]
 Log = Callable[[str], None]

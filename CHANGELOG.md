@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.40.0
+- Split `updates.py` into `updates.py` + `updates_apply.py` and extracted auth/session helpers to `auth.py` so every source module stays below 500 LOC (`oversized_count: 0`, `layout_warns: 0`).
+- Table-driven `config.validate_settings_updates()` via `_validate_numeric_bounds()`, updated all 3 shell completions (`zsh`, `bash`, `pwsh`) for `login`, `session`, `--login-mode`, `--dry-run`, and `accept_language`, and updated `README.md`.
+
+## 0.39.0
+- Added job cancellation (`POST /api/jobs/{id}/cancel`, `cancel_event`, UI Stop button) and atomic history deletion (`DELETE /api/jobs/{id}`, 409 when running).
+- Added bounded transient retry/backoff on HTTP 502/503/504 honoring `Retry-After` (capped at 30 s) while keeping HTTP 429 polite.
+- Added configurable `accept_language`, filtered/column-ordered export (`?q=&cols=`) + UI Copy TSV, and zero-LLM page-1 dry-run preview (`POST /api/preview`, `scrape --dry-run`).
+
+## 0.38.0
+- Added zero-LLM login-wall detection (`looks_like_login_wall` checking HTTP 401, auth redirects, short-page password forms, and EN/PL sign-in copy with false-positive guard).
+- Added `login_mode` enum (`window` | `fail`), automatic persistent browser profile reuse, `login <url>` & `session [status|clear]` CLI commands, `GET/DELETE /api/session`, and UI controls.
+
+## 0.37.0
+- Fixed `FetchError` `TypeError` when passing `browser_may_help=False` on non-HTML or >25 MB HTTP responses.
+- Changed `POST /api/upload` cleanup to `except BaseException:`, streamed archive downloads capped at `MAX_ARCHIVE_BYTES`, hardened `get_settings()` against bool/non-string corrupt JSON and `save_preset()` against falsy non-lists, added UI `renderKey` content fingerprint, sped up `llm.extract_json_*`, checked `importlib.util.find_spec("crawl4ai")` before importing, and added guard tests.
+
 ## 0.36.0
 - Fixed verifier findings: reject non-string preset names cleanly in `POST /api/presets`, check raw URL input for control characters in the Web UI, strip whitespace before `javascript:` check in `pagination._has_load_more_doc`, add backslash and decompressed-size caps to `updates._safe_extract_zip`, and wire `_BadFetcher` assertions in `tests/test_bugfixes.py`.
 

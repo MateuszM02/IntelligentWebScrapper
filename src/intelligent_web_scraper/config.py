@@ -183,6 +183,47 @@ def _validate_text(
     return cleaned, None
 
 
+_INT_BOUNDS = {
+    "llm_timeout_s": (5, 3600),
+    "scroll_pause_ms": (0, 30_000),
+    "sample_chars": (1000, 250_000),
+}
+_FLOAT_BOUNDS = {
+    "delay_s": (0.0, 60.0),
+    "http_timeout_s": (1.0, 300.0),
+}
+_TEXT_SPECS = (
+    ("claude_bin", 260, True),
+    ("codex_bin", 260, True),
+    ("agy_bin", 260, True),
+    ("user_agent", 500, False),
+    ("accept_language", 120, False),
+)
+
+
+def _validate_numeric_bounds(
+    updates: dict[str, Any],
+    cleaned: dict[str, Any],
+    errors: list[str],
+) -> None:
+    for key, (lo, hi) in _INT_BOUNDS.items():
+        if key not in updates:
+            continue
+        raw = updates[key]
+        if isinstance(raw, bool) or not isinstance(raw, int) or not (lo <= raw <= hi):
+            errors.append(f"{key} must be an integer between {lo} and {hi}")
+        else:
+            cleaned[key] = raw
+    for key, (lo, hi) in _FLOAT_BOUNDS.items():
+        if key not in updates:
+            continue
+        raw = updates[key]
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not (lo <= float(raw) <= hi):
+            errors.append(f"{key} must be a number between {lo:g} and {hi:g}")
+        else:
+            cleaned[key] = round(float(raw), 3)
+
+
 def validate_settings_updates(updates: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Validate and coerce settings values for settings.json. Returns (cleaned, errors)."""
     if not isinstance(updates, dict):
@@ -202,10 +243,9 @@ def validate_settings_updates(updates: dict[str, Any]) -> tuple[dict[str, Any], 
             cleaned["provider"] = val.strip()
 
     if "model" in updates:
-        raw_model = updates["model"]
         effective_provider = cleaned.get("provider") if "provider" in cleaned else stored_provider()
         allowed = allowed_models(effective_provider)
-        val_clean, err = _validate_text("model", raw_model, max_len=100)
+        val_clean, err = _validate_text("model", updates["model"], max_len=100)
         if err:
             errors.append(err)
         elif val_clean not in allowed:
@@ -213,53 +253,16 @@ def validate_settings_updates(updates: dict[str, Any]) -> tuple[dict[str, Any], 
         else:
             cleaned["model"] = val_clean
 
-    for bin_key in ("claude_bin", "codex_bin", "agy_bin"):
-        if bin_key in updates:
-            val_clean, err = _validate_text(bin_key, updates[bin_key], max_len=260, forbid_shell=True)
-            if err:
-                errors.append(err)
-            else:
-                cleaned[bin_key] = val_clean
-
-    if "user_agent" in updates:
-        val_clean, err = _validate_text("user_agent", updates["user_agent"], max_len=500)
+    for key, max_len, forbid_shell in _TEXT_SPECS:
+        if key not in updates:
+            continue
+        val_clean, err = _validate_text(key, updates[key], max_len=max_len, forbid_shell=forbid_shell)
         if err:
             errors.append(err)
         else:
-            cleaned["user_agent"] = val_clean
+            cleaned[key] = val_clean
 
-    if "accept_language" in updates:
-        val_clean, err = _validate_text("accept_language", updates["accept_language"], max_len=120)
-        if err:
-            errors.append(err)
-        else:
-            cleaned["accept_language"] = val_clean
-
-    int_bounds = {
-        "llm_timeout_s": (5, 3600),
-        "scroll_pause_ms": (0, 30_000),
-        "sample_chars": (1000, 250_000),
-    }
-    for key, (lo, hi) in int_bounds.items():
-        if key in updates:
-            raw = updates[key]
-            if isinstance(raw, bool) or not isinstance(raw, int) or not (lo <= raw <= hi):
-                errors.append(f"{key} must be an integer between {lo} and {hi}")
-            else:
-                cleaned[key] = raw
-
-    float_bounds = {
-        "delay_s": (0.0, 60.0),
-        "http_timeout_s": (1.0, 300.0),
-    }
-    for key, (lo, hi) in float_bounds.items():
-        if key in updates:
-            raw = updates[key]
-            if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not (lo <= float(raw) <= hi):
-                errors.append(f"{key} must be a number between {lo:g} and {hi:g}")
-            else:
-                cleaned[key] = round(float(raw), 3)
-
+    _validate_numeric_bounds(updates, cleaned, errors)
     return cleaned, errors
 
 
