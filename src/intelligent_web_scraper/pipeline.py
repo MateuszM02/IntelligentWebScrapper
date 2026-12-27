@@ -260,6 +260,8 @@ class Pipeline:
                     {"source_file": file.name} if is_dir else None,
                     matcher=matcher, field_cache=field_cache, cancel_event=cancel_event,
                 )
+            except JobCancelled:
+                raise
             except (UserError, llm.LLMError, SchemaError) as exc:
                 if not is_dir:
                     raise

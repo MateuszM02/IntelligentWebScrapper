@@ -532,8 +532,9 @@ $('copy-tsv').addEventListener('click', async () => {
   const q = $('filter').value.trim().toLowerCase();
   const view = q ? rows.filter(r => cols.some(c => String(r[c] ?? '').toLowerCase().includes(q))) : rows;
   const safe = v => {
-    const t = String(v ?? '').replace(/[\t\r\n]+/g, ' ');
-    return /^[=+@]|^-(?![\d., ]+$)/.test(t) ? "'" + t : t;
+    const raw = String(v ?? '');
+    const t = raw.replace(/[\t\r\n]+/g, ' ');
+    return /^[=+@\t\r]|^-(?![\d., ]+$)/.test(raw) ? "'" + t : t;
   };
   const tsv = [cols.map(safe).join('\t'), ...view.map(r => cols.map(c => safe(r[c])).join('\t'))].join('\n');
   try {

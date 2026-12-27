@@ -196,9 +196,11 @@ def _register_job_routes(
     def _run_job(job_id: str, options: ScrapeOptions, ev: threading.Event) -> None:
         try:
             params = inspect.signature(runner.run).parameters
-            accepts_cancel = "cancel_event" in params or any(
-                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
-            )
+            cancel_param = params.get("cancel_event")
+            accepts_cancel = (
+                cancel_param is not None
+                and cancel_param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+            ) or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
             if accepts_cancel:
                 runner.run(job_id, options, cancel_event=ev)
             else:

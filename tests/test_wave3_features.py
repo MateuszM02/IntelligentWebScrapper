@@ -144,23 +144,31 @@ def test_preview_api_and_cli_dry_run_use_zero_ai_calls(db, monkeypatch, capsys):
         monkeypatch.setattr(db, "close", orig_close)
 
 
-def test_v041_verifier_regressions(db):
-    import time
+def test_v041_verifier_regressions(db, monkeypatch, tmp_path):
+    import sys
+    from types import ModuleType, SimpleNamespace
+
+    import pytest
+
+    # isort: split
+    from intelligent_web_scraper.errors import JobCancelled
 
     # _run_job must not double-execute when runner.run raises TypeError internally.
     calls = 0
+    done = threading.Event()
 
     class _BuggyPipe:
         def run(self, job_id, options, cancel_event=None):
             nonlocal calls
             calls += 1
+            done.set()
             raise TypeError("internal bug")
 
     app = server.create_app(db=db, pipeline=_BuggyPipe())  # type: ignore[arg-type]
     with TestClient(app, base_url="http://127.0.0.1:8765") as c:
         resp = c.post("/api/jobs", json={"url": "https://example.com/jobs", "max_records": 5})
         assert resp.status_code == 200
-        time.sleep(0.15)
+        assert done.wait(timeout=2.0)
     assert calls == 1
 
     # Atomic cancel/delete helpers never overwrite done jobs or delete running jobs.
@@ -179,7 +187,78 @@ def test_v041_verifier_regressions(db):
     assert export.filter_and_order([{"n": 0, "ok": False}], q="0") == [{"n": 0, "ok": False}]
     assert export.filter_and_order([{"n": 0, "ok": False}], q="false") == [{"n": 0, "ok": False}]
     assert "\r" not in export.to_tsv([{"a": "line1\r\nline2"}])
-
-    from types import SimpleNamespace
-
     assert fetch._retry_after_seconds(SimpleNamespace(headers={"retry-after": "²"}), 2.0) == 2.0  # type: ignore[arg-type]
+
+    # scrape without -n and without --dry-run exits via argparse SystemExit(2).
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["scrape", "https://example.com/jobs"])
+    assert exc.value.code == 2
+
+    # Directory scrape re-raises JobCancelled instead of skipping the file.
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "notes.txt").write_text("hello world\n" * 50, encoding="utf-8")
+    ev = threading.Event()
+
+    def _cancel_mid_read(*_a, **_kw):
+        ev.set()
+        raise JobCancelled("Cancelled by user")
+
+    pipe = Pipeline(db, settings=config.Settings(delay_s=0.0))
+    monkeypatch.setattr(pipe, "_read_local_file", _cancel_mid_read)
+    from intelligent_web_scraper.sources import Source
+
+    with pytest.raises(JobCancelled):
+        pipe._scrape_local(
+            ScrapeOptions(url=str(folder), max_records=5),
+            Source(kind="dir", location=str(folder)),
+            lambda _m: None,
+            SimpleNamespace(full=False, total=0, limit=5),  # type: ignore[arg-type]
+            SimpleNamespace(),  # type: ignore[arg-type]
+            cancel_event=ev,
+        )
+
+    # BrowserFetcher.__init__ releases _PROFILE_LOCK if AsyncWebCrawler construction fails.
+    fake_c4a = ModuleType("crawl4ai")
+
+    class _BoomCrawler:
+        def __init__(self, **_kw):
+            raise RuntimeError("init boom")
+
+    fake_c4a.AsyncWebCrawler = _BoomCrawler  # type: ignore[attr-defined]
+    fake_c4a.BrowserConfig = lambda **kw: kw  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "crawl4ai", fake_c4a)
+    with pytest.raises(fetch.BrowserUnavailable, match="init boom"):
+        fetch.BrowserFetcher(config.Settings(), visible=True)
+    assert fetch._PROFILE_LOCK.acquire(blocking=False)
+    fetch._PROFILE_LOCK.release()
+
+    # HttpFetcher closes the response stream before sleeping on transient retry.
+    events: list[str] = []
+
+    class _StreamCtx:
+        def __init__(self, code: int) -> None:
+            self.status_code = code
+            self.headers = {"content-type": "text/html"}
+            self.encoding = "utf-8"
+            self.url = "https://example.com/"
+
+        def __enter__(self):
+            events.append(f"enter:{self.status_code}")
+            return self
+
+        def __exit__(self, *_):
+            events.append(f"exit:{self.status_code}")
+            return False
+
+        def iter_bytes(self):
+            yield b"<html>ok</html>"
+
+    attempt_codes = iter([503, 200])
+    hf = fetch.HttpFetcher(config.Settings(), sleep=lambda _s: events.append("sleep"), max_retries=1)
+    try:
+        monkeypatch.setattr(hf._client, "stream", lambda *_a, **_kw: _StreamCtx(next(attempt_codes)))
+        hf.fetch("https://example.com/")
+    finally:
+        hf.close()
+    assert events == ["enter:503", "exit:503", "sleep", "enter:200", "exit:200"]

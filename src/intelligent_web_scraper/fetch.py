@@ -383,19 +383,21 @@ class BrowserFetcher:
             elif visible:
                 self._loop.close()
                 raise BrowserUnavailable("Saved browser profile is already in use by another fetch or login window.")
-        self._crawler = AsyncWebCrawler(
-            config=BrowserConfig(**{"headless": True, "verbose": False, "user_agent": settings.user_agent, **window})
-        )
-        _cookie_at_site_root(self._crawler.crawler_strategy.browser_manager)
-        if visible:
-            self._crawler.crawler_strategy.set_hook("after_goto", _wait_out_bot_check)
         try:
+            self._crawler = AsyncWebCrawler(
+                config=BrowserConfig(**{"headless": True, "verbose": False, "user_agent": settings.user_agent, **window})
+            )
+            _cookie_at_site_root(self._crawler.crawler_strategy.browser_manager)
+            if visible:
+                self._crawler.crawler_strategy.set_hook("after_goto", _wait_out_bot_check)
             self._loop.run_until_complete(self._crawler.start())
-        except Exception as exc:
+        except BaseException as exc:
             self._loop.close()
             if self._holds_profile_lock:
                 self._holds_profile_lock = False
                 _PROFILE_LOCK.release()
+            if not isinstance(exc, Exception):
+                raise
             first_line = (str(exc).strip().splitlines() or ["unknown error"])[0][:200]
             raise BrowserUnavailable(
                 f"Could not start Chromium ({first_line}). Run `intelligent-web-scraper setup` to install it."
