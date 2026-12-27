@@ -114,20 +114,24 @@ def _disabled(el) -> bool:
     return False
 
 
+def _has_load_more_doc(doc) -> bool:
+    for el in doc.xpath("//button | //*[@role='button'] | //input[@type='button' or @type='submit'] | //a"):
+        text = " ".join((el.text_content() or el.get("value") or el.get("aria-label") or "").split())
+        if not text or len(text) > 60 or not LOAD_MORE.search(text):
+            continue
+        if el.tag == "a" and (el.get("href") or "#") not in ("#",) and not (el.get("href") or "").lower().startswith("javascript:"):
+            continue
+        return True
+    return False
+
+
 def has_load_more(page_html: str) -> bool:
     """Does the page have a 'show more' style button (one that doesn't navigate away)?"""
     try:
         doc = lxml_html.fromstring(page_html)
     except Exception:  # noqa: BLE001
         return False
-    for el in doc.xpath("//button | //*[@role='button'] | //input[@type='button' or @type='submit'] | //a"):
-        text = " ".join((el.text_content() or el.get("value") or el.get("aria-label") or "").split())
-        if not text or len(text) > 60 or not LOAD_MORE.search(text):
-            continue
-        if el.tag == "a" and (el.get("href") or "#") not in ("#",) and not (el.get("href") or "").startswith("javascript:"):
-            continue
-        return True
-    return False
+    return _has_load_more_doc(doc)
 
 
 def _continues_list(url: str, here: str) -> bool:
@@ -187,12 +191,7 @@ def says_last_page(doc) -> bool:
     return False
 
 
-def has_pager_controls(page_html: str) -> bool:
-    """Numbered page controls (1 2 3 ...) that are not plain links: only a browser can use them."""
-    try:
-        doc = lxml_html.fromstring(page_html)
-    except Exception:  # noqa: BLE001
-        return False
+def _has_pager_controls_doc(doc) -> bool:
     numbers: dict[Any, set[int]] = {}
     for el in doc.iter("button", "li", "span", "a", "div"):
         if len(el) > 1:
@@ -210,9 +209,22 @@ def has_pager_controls(page_html: str) -> bool:
     return any(len(found) >= 3 and min(found) <= 2 for found in numbers.values())
 
 
+def has_pager_controls(page_html: str) -> bool:
+    """Numbered page controls (1 2 3 ...) that are not plain links: only a browser can use them."""
+    try:
+        doc = lxml_html.fromstring(page_html)
+    except Exception:  # noqa: BLE001
+        return False
+    return _has_pager_controls_doc(doc)
+
+
 def looks_unfinished(page_html: str) -> bool:
     """Does the page show a "show more" button or a pager that only the browser can use?"""
-    return has_load_more(page_html) or has_pager_controls(page_html)
+    try:
+        doc = lxml_html.fromstring(page_html)
+    except Exception:  # noqa: BLE001
+        return False
+    return _has_load_more_doc(doc) or _has_pager_controls_doc(doc)
 
 
 def explicit_next(doc, base_url: str, schema: dict | None) -> str | None:

@@ -232,3 +232,30 @@ def test_wave2_token_and_latency_regressions(monkeypatch, tmp_path):
     assert updates.check().github_version == "99.0.0"
     assert updates.check().github_version == "99.0.0"
     assert gh_calls == 1
+
+
+def test_wave3_hot_loop_and_parser_regressions(monkeypatch):
+    from intelligent_web_scraper import fetch, links, pagination
+
+    # 1. looks_like_bot_check short-circuits before visible_text_len when no bot-check marker exists
+    def fail_parse(_html):
+        raise AssertionError("visible_text_len should not be called on clean HTML")
+
+    monkeypatch.setattr(fetch, "visible_text_len", fail_parse)
+    assert fetch.looks_like_bot_check("<html><body><p>Normal page</p></body></html>") is False
+
+    # 2. looks_unfinished detects load-more and pager controls in one pass
+    assert pagination.looks_unfinished('<button>Load more</button>') is True
+    assert pagination.looks_unfinished('<ul><li><button>1</button></li><li><button>2</button></li><li><button>3</button></li></ul>') is True
+    assert pagination.looks_unfinished('<main><p>Plain text</p></main>') is False
+    assert pagination.looks_unfinished('') is False
+
+    # 3. Zero-copy raw_decode ignores leading decoy braces/brackets
+    chatter = "{bad {not json " * 20 + '{"ok": 1}'
+    assert llm.extract_json_object(chatter) == {"ok": 1}
+    assert llm.extract_json_array("[bad " * 10 + '[{"a": 1}]') == [{"a": 1}]
+
+    # 4. learn_link_pattern still finds pattern with URL-encoded hrefs
+    rows = [{"id": str(i), "slug": f"item-{i}"} for i in range(1000, 1050)]
+    hrefs = [f"https://example.com/jobs/{i}-item-{i}?q=a%20b" for i in range(1000, 1050)]
+    assert links.learn_link_pattern(rows, hrefs, []) == "https://example.com/jobs/{id}-{slug}?q=a b"

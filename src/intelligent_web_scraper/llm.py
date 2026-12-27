@@ -250,7 +250,7 @@ def extract_json_object(text: str) -> dict[str, Any]:
     decoder = json.JSONDecoder()
     for start in (i for i, ch in enumerate(text) if ch == "{"):
         try:
-            obj, _ = decoder.raw_decode(text[start:])
+            obj, _ = decoder.raw_decode(text, start)
         except json.JSONDecodeError:
             continue
         if isinstance(obj, dict):
@@ -304,7 +304,7 @@ def extract_json_array(text: str) -> list[dict[str, Any]]:
     decoder = json.JSONDecoder()
     for start in (i for i, ch in enumerate(text) if ch in "[{"):
         try:
-            value, _ = decoder.raw_decode(text[start:])
+            value, _ = decoder.raw_decode(text, start)
         except json.JSONDecodeError:
             continue
         if isinstance(value, dict):

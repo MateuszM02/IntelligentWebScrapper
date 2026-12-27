@@ -141,7 +141,7 @@ BOT_CHECK_WAIT_S = 300
 
 def looks_like_bot_check(page_html: str) -> bool:
     """A short page whose content is a captcha or a "checking your browser" challenge."""
-    return visible_text_len(page_html) < 800 and bool(BOT_CHECK.search(page_html))
+    return bool(BOT_CHECK.search(page_html)) and visible_text_len(page_html) < 800
 
 
 MAX_HTML_BYTES = 25 * 1024 * 1024
@@ -494,6 +494,7 @@ for (; rounds < cfg.rounds; rounds++) {
   const room = viewed + batches < cfg.maxPages;    // pager pages and "show more" batches both count
   const more = room ? findMore() : null;
   let usedMore = false;
+  let usedPager = false;
   if (more) {
     lastMore = { text: textOf(more).slice(0, 60), tag: more.tagName.toLowerCase(), href: linkOf(more), html: more.outerHTML.slice(0, 240) };
     press(more);
@@ -502,7 +503,7 @@ for (; rounds < cfg.rounds; rounds++) {
     const pager = findPager(viewed);
     if (pager) {
       press(pager.el);
-      clicks++; acted = true; pagerUsed = true; viewed++;
+      clicks++; acted = true; usedPager = true; pagerUsed = true; viewed++;
     }
   }
   if (!acted || !pagerUsed) window.scrollTo(0, height());
@@ -513,7 +514,7 @@ for (; rounds < cfg.rounds; rounds++) {
   await sleep(Math.min(cfg.pause, 300));
   harvest();
   if (seen.size === known && signature() === before) {
-    if (pagerUsed && acted) viewed--;                         // the click changed nothing: not a new page
+    if (usedPager) viewed--;                         // the pager click changed nothing: not a new page
     if (++stable >= 3) break;
   } else { stable = 0; }
   const textNow = (document.body.textContent || '').length;

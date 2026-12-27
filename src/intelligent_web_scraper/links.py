@@ -112,19 +112,21 @@ def learn_link_pattern(
     if not fields:
         return None
     hrefs = list(dict.fromkeys(h for h in (_usable(h) for h in hrefs) if h))
+    unquoted = [(h, unquote(h)) for h in hrefs]
     patterns: list[str] = []
     for row in linked:
         link = offer_url(row)[0]
         pattern = _pattern(row, link, fields) if link else None
         if pattern:
             patterns.append(pattern)
-    for row in rows:
+    for row in rows[:40]:
         if offer_url(row)[0]:
             continue
         # The card holding one of this record's values as a whole part ("...-1" is not in "...-10"),
         # longest value first: a title as long as the slug must not hide the slug.
         for name in sorted((f for f in fields if f in row), key=lambda f: (-len(str(row[f])), f)):
-            found = (_pattern(row, h, fields) for h in hrefs if str(row[name]) in unquote(h))
+            needle = str(row[name])
+            found = (_pattern(row, h, fields) for h, uh in unquoted if needle in uh)
             pattern = next((p for p in found if p and "{" + name + "}" in p), None)
             if pattern:
                 patterns.append(pattern)
