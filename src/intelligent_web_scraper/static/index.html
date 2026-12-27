@@ -149,6 +149,10 @@
         <label for="cfg-ua">User-Agent <span class="env-tag" id="env-user_agent"></span></label>
         <input id="cfg-ua" type="text">
       </div>
+      <div style="grid-column: 1 / -1;">
+        <label for="cfg-accept-lang">Accept-Language <span class="env-tag" id="env-accept_language"></span></label>
+        <input id="cfg-accept-lang" type="text" placeholder="en,pl;q=0.8">
+      </div>
     </div>
     <div id="settings-status" class="hint" style="margin-top:10px;"></div>
     <div class="row" style="align-items:center; margin-top:10px;">
@@ -167,6 +171,7 @@
              placeholder="https://example.com/jobs  or  C:\folder\saved-page.html  or  report.pdf" required>
       <input id="records" type="number" min="1" max="10000" required placeholder="Records" title="How many records to collect" aria-label="How many records to collect">
       <button id="go" type="submit">Scrape</button>
+      <button id="stop" type="button" class="secondary" hidden>Stop</button>
       <button id="pick" type="button" class="secondary">Choose file…</button>
       <input id="file" type="file" hidden accept=".html,.htm,.xhtml,.mhtml,.mht,.pdf,.txt,.md,.json">
     </form>
@@ -225,6 +230,7 @@
       <button class="secondary" data-fmt="csv">CSV</button>
       <button class="secondary" data-fmt="xlsx">Excel</button>
       <button class="secondary" data-fmt="json">JSON</button>
+      <button class="secondary" id="copy-tsv" type="button">Copy TSV</button>
     </div>
     <div class="tablewrap"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
   </div>
@@ -342,7 +348,10 @@ function showJob(job) {
   }
   if (rows.length) renderTable();
   else lastRenderedKey = '';
+  const active = job.status === 'queued' || job.status === 'running';
+  $('stop').hidden = !active;
   if (job.status === 'error') setStatus('Failed: ' + job.error, 'err');
+  else if (job.status === 'cancelled') setStatus('Cancelled (kept ' + job.item_count + ' items).', '');
   else if (job.status === 'done') setStatus('Done: ' + job.item_count + ' items.', 'ok');
   else setStatus('Working… ' + job.item_count + ' items so far', '');
 }
@@ -353,13 +362,13 @@ async function watch(id) {
     try {
       const job = await api('/api/jobs/' + id);
       showJob(job);
-      if (job.status === 'done' || job.status === 'error') {
-        clearInterval(poll); $('go').disabled = false; loadJobs();
+      if (job.status === 'done' || job.status === 'error' || job.status === 'cancelled') {
+        clearInterval(poll); $('go').disabled = false; $('stop').hidden = true; loadJobs();
         return false;
       }
       return true;
     } catch (e) {
-      clearInterval(poll); $('go').disabled = false; setStatus(e.message, 'err');
+      clearInterval(poll); $('go').disabled = false; $('stop').hidden = true; setStatus(e.message, 'err');
       return false;
     }
   };
@@ -502,9 +511,32 @@ $('form').addEventListener('submit', async (e) => {
   } catch (err) { $('go').disabled = false; setStatus(err.message, 'err'); }
 });
 
+$('stop').addEventListener('click', async () => {
+  if (!currentJob) return;
+  $('stop').disabled = true;
+  try {
+    await api('/api/jobs/' + currentJob + '/cancel', { method: 'POST' });
+    setStatus('Stopping job…', '');
+  } catch (e) { setStatus('Could not stop job: ' + e.message, 'err'); }
+  finally { $('stop').disabled = false; }
+});
+
 document.querySelectorAll('[data-fmt]').forEach(b => b.addEventListener('click', () => {
-  if (currentJob) location.href = '/api/jobs/' + currentJob + '/export?format=' + b.dataset.fmt;
+  if (!currentJob) return;
+  const q = $('filter').value.trim();
+  const qs = q ? '&q=' + encodeURIComponent(q) : '';
+  location.href = '/api/jobs/' + currentJob + '/export?format=' + b.dataset.fmt + qs;
 }));
+$('copy-tsv').addEventListener('click', async () => {
+  const q = $('filter').value.trim().toLowerCase();
+  const view = q ? rows.filter(r => cols.some(c => String(r[c] ?? '').toLowerCase().includes(q))) : rows;
+  const clean = v => String(v ?? '').replace(/[\t\r\n]+/g, ' ');
+  const tsv = [cols.map(clean).join('\t'), ...view.map(r => cols.map(c => clean(r[c])).join('\t'))].join('\n');
+  try {
+    await navigator.clipboard.writeText(tsv);
+    setStatus(`Copied ${view.length} row(s) as TSV.`, 'ok');
+  } catch (e) { setStatus('Clipboard unavailable: ' + e.message, 'err'); }
+});
 $('filter').addEventListener('input', renderTable);
 
 async function loadJobs() {
@@ -513,12 +545,25 @@ async function loadJobs() {
     const jobs = await api('/api/jobs');
     if (!jobs.length) { box.textContent = 'Nothing yet.'; return; }
     jobs.forEach(j => {
+      const wrap = el('div', { className: 'row', style: 'align-items:center; gap:6px; margin-bottom:4px;' });
       const u = j.usage || {};
       const aiTag = typeof u.calls === 'number' ? (u.calls === 0 ? ' · 0 AI' : ` · ${u.calls} AI (${(u.input_tokens||0)+(u.output_tokens||0)} tok)`) : '';
-      const label = `${j.status === 'done' ? '✓' : j.status === 'error' ? '✗' : '…'} ${j.url}  ·  ${j.item_count} items${aiTag}`;
-      const b = el('button', { className: 'secondary', type: 'button' }, label);
+      const mark = j.status === 'done' ? '✓' : j.status === 'error' ? '✗' : j.status === 'cancelled' ? '■' : '…';
+      const label = `${mark} ${j.url}  ·  ${j.item_count} items${aiTag}`;
+      const b = el('button', { className: 'secondary', type: 'button', style: 'flex:1; text-align:left;' }, label);
       b.onclick = () => watch(j.id);
-      box.append(b);
+      wrap.append(b);
+      if (j.status !== 'queued' && j.status !== 'running') {
+        const del = el('button', { className: 'secondary', type: 'button', title: 'Delete job', style: 'padding:4px 10px;' }, '×');
+        del.onclick = async () => {
+          try {
+            await api('/api/jobs/' + j.id, { method: 'DELETE' });
+            await loadJobs();
+          } catch (e) { setStatus('Could not delete job: ' + e.message, 'err'); }
+        };
+        wrap.append(del);
+      }
+      box.append(wrap);
     });
   } catch (e) { box.textContent = e.message; }
 }
@@ -556,9 +601,10 @@ async function loadSettings() {
     $('cfg-codex-bin').value = v.codex_bin || 'codex';
     $('cfg-agy-bin').value = v.agy_bin || 'agy';
     $('cfg-ua').value = v.user_agent || '';
+    $('cfg-accept-lang').value = v.accept_language || 'en,pl;q=0.8';
     $('settings-dir').textContent = s.data_dir || '';
     const overrides = s.env_overrides || {};
-    ['provider','model','delay_s','llm_timeout_s','http_timeout_s','scroll_pause_ms','sample_chars','claude_bin','codex_bin','agy_bin','user_agent'].forEach(k => {
+    ['provider','model','delay_s','llm_timeout_s','http_timeout_s','scroll_pause_ms','sample_chars','claude_bin','codex_bin','agy_bin','user_agent','accept_language'].forEach(k => {
       const tag = $('env-' + k);
       if (tag) tag.textContent = overrides[k] ? `(env: ${overrides[k]})` : '';
     });
@@ -604,6 +650,7 @@ async function saveSettings() {
         codex_bin: checkText('cfg-codex-bin', 'Codex CLI binary', 260, true),
         agy_bin: checkText('cfg-agy-bin', 'Antigravity CLI binary', 260, true),
         user_agent: checkText('cfg-ua', 'User-Agent', 500, false),
+        accept_language: checkText('cfg-accept-lang', 'Accept-Language', 120, false),
       },
     };
     await api('/api/settings', {

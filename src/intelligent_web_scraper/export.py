@@ -18,6 +18,34 @@ def columns(rows: list[dict[str, Any]]) -> list[str]:
     return list(seen)
 
 
+def filter_and_order(
+    rows: list[dict[str, Any]],
+    q: str | None = None,
+    cols: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Filter rows by case-insensitive substring and optionally select/order columns."""
+    out = rows
+    needle = (q or "").strip().lower()
+    if needle:
+        out = [r for r in out if any(needle in str(v or "").lower() for v in r.values())]
+    if cols:
+        wanted = [c.strip() for c in cols if c.strip()]
+        if wanted:
+            existing = set(columns(out))
+            ordered = [c for c in dict.fromkeys(wanted) if c in existing]
+            if ordered:
+                out = [{c: r.get(c, "") for c in ordered} for r in out]
+    return out
+
+
+def to_tsv(rows: list[dict[str, Any]]) -> str:
+    cols = columns(rows)
+    lines = ["\t".join(_safe_text(c).replace("\t", " ").replace("\n", " ") for c in cols)]
+    for row in rows:
+        lines.append("\t".join(_safe_text(row.get(c)).replace("\t", " ").replace("\n", " ") for c in cols))
+    return "\n".join(lines)
+
+
 def _safe_text(value: Any) -> str:
     """Stop spreadsheet apps from running scraped text as a formula."""
     text = "" if value is None else str(value)

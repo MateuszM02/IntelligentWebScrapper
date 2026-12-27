@@ -8,16 +8,18 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from . import llm
 from .collect import Collector, ScrapeOptions
 from .config import Settings, get_settings
 from .crawl import FetcherFactory, ScrapeError, WebCrawl, default_fetcher_factory
 from .db import Database
-from .errors import UserError
+from .errors import JobCancelled, UserError
 from .extract import Extractor, SchemaGenerator
 from .fetch import Fetcher, FetchError, Page, host_key, looks_like_js_shell
 from .localfiles import (
@@ -85,12 +87,23 @@ class Pipeline:
             log(f"Smart field matching failed ({exc}); using the field names exactly as typed.")
             return {}
 
-    def run(self, job_id: str, options: ScrapeOptions) -> None:
+    def run(
+        self,
+        job_id: str,
+        options: ScrapeOptions,
+        cancel_event: threading.Event | None = None,
+    ) -> None:
         """Execute a job, recording progress and the outcome in the database."""
         log = lambda msg: self.db.append_log(job_id, msg)
+        if cancel_event is not None and cancel_event.is_set():
+            log("Cancelled before starting.")
+            self.db.update_job(job_id, status="cancelled", error="Cancelled by user", finished_at=time.time(),
+                               usage_json=json.dumps({"calls": 0, "input_tokens": 0, "output_tokens": 0}))
+            return
         self.db.update_job(job_id, status="running")
         fetchers: dict[str, Fetcher] = {}
         usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
+        collector: Collector | None = None
         try:
             with llm.track_usage() as tracked:
                 usage = tracked
@@ -107,6 +120,7 @@ class Pipeline:
                         source.location, options, self.settings, collector, extractor,
                         fetchers, self._factory, self._sleep, log,
                         match_fields=matcher, field_cache=shared_mapping,
+                        cancel_event=cancel_event,
                     ).run()
                 else:
                     method = self._scrape_local(options, source, log, collector, extractor, matcher, shared_mapping)
@@ -118,6 +132,13 @@ class Pipeline:
             )
             ai_summary = f", {usage['calls']} AI call(s), {usage['input_tokens'] + usage['output_tokens']} tokens" if usage["calls"] else ", 0 AI calls"
             log(f"Done: {collector.total} items ({method}{ai_summary}).")
+        except JobCancelled as exc:
+            kept = collector.total if collector is not None else 0
+            log(f"Cancelled by user (kept {kept} items).")
+            self.db.update_job(
+                job_id, status="cancelled", error=str(exc), finished_at=time.time(),
+                usage_json=json.dumps(usage),
+            )
         except (UserError, FetchError, llm.LLMError, SchemaError) as exc:
             log(f"Failed: {exc}")
             self.db.update_job(
@@ -136,6 +157,71 @@ class Pipeline:
                     fetcher.close()
                 except Exception:  # noqa: BLE001, S110 - ensure all remaining fetchers close
                     pass
+
+    def preview(
+        self,
+        url: str,
+        *,
+        respect_robots: bool = True,
+        force_browser: bool = False,
+    ) -> dict[str, Any]:
+        """Zero-LLM dry-run on page 1: report method, columns, sample rows, and auth/bot gates."""
+        from .fetch import (
+            host_key,
+            looks_like_bot_check,
+            looks_like_js_shell,
+            looks_like_login_wall,
+            robots_rules,
+        )
+
+        source = resolve_source(url)
+        if source.kind != "web":
+            raise UserError("Preview currently supports web URLs only.")
+        target = source.location
+        if respect_robots:
+            rules = robots_rules(target, self.settings)
+            if rules is not None and not rules.can_fetch("IntelligentWebScraper", target):
+                raise ScrapeError("robots.txt disallows this URL for automated access.")
+        tiers = ["browser"] if force_browser else ["http", "browser"]
+        page = None
+        last_err = ""
+        extractor = Extractor(self.db, self._generate, lambda _m: None)
+        for tier in tiers:
+            fetcher = self._factory(tier, self.settings)
+            try:
+                page = fetcher.fetch(target)
+                break
+            except FetchError as exc:
+                last_err = str(exc)
+                if tier == "http" and "browser" in tiers and exc.browser_may_help:
+                    continue
+                raise
+            finally:
+                try:
+                    fetcher.close()
+                except Exception:  # noqa: BLE001, S110
+                    pass
+        if page is None:
+            raise ScrapeError(last_err or "Could not fetch page for preview.")
+        bot_check = looks_like_bot_check(page.html)
+        login_wall = looks_like_login_wall(page.html, page.url, target, page.status)
+        js_shell = looks_like_js_shell(page.html)
+        extraction = extractor.extract(host_key(page.url), page, can_generate=False) if not (bot_check or login_wall) else None
+        rows = extraction.rows if extraction else []
+        cols = list(dict.fromkeys(k for r in rows for k in r))
+        return {
+            "url": page.url,
+            "tier": page.tier,
+            "status": page.status,
+            "method": extraction.method if extraction else None,
+            "columns": cols,
+            "sample_rows": rows[:3],
+            "total_on_page": len(rows),
+            "js_shell": js_shell,
+            "bot_check": bot_check,
+            "login_wall": login_wall,
+            "needs_ai": extraction is None and not bot_check and not login_wall,
+        }
 
     # ---------------------------------------------------------------- local
     def _scrape_local(

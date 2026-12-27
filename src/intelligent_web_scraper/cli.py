@@ -100,6 +100,21 @@ def cmd_scrape(args: argparse.Namespace) -> int:
     )
     db = Database()
     try:
+        if args.dry_run:
+            info = Pipeline(db).preview(url, respect_robots=not args.no_robots, force_browser=args.browser)
+            print(f"Preview: {info['url']} ({info['tier']}, HTTP {info['status']})")
+            if info["bot_check"]:
+                print("  Warning: page shows a bot check (captcha).")
+            if info["login_wall"]:
+                print(f"  Warning: login required ({info['login_wall']}).")
+            if info["js_shell"]:
+                print("  Note: page looks like a JavaScript shell (browser tier needed).")
+            if info["method"]:
+                print(f"  Extraction: {info['method']} ({info['total_on_page']} item(s) on page 1, 0 AI calls)")
+                print(f"  Columns: {', '.join(info['columns'])}")
+            elif info["needs_ai"]:
+                print("  Extraction: no structured data or cached schema yet (would use 1 AI call).")
+            return 0
         job_id = db.create_job(url, options.to_json())
         Pipeline(db).run(job_id, options)
         job = db.get_job(job_id)
@@ -374,6 +389,7 @@ def build_parser() -> argparse.ArgumentParser:
     scrape.add_argument("--browser", action="store_true", help="Always use the headless browser")
     scrape.add_argument("--no-robots", action="store_true", help="Ignore robots.txt")
     scrape.add_argument("--regenerate", action="store_true", help="Ask the AI for a fresh schema")
+    scrape.add_argument("--dry-run", action="store_true", help="Preview page 1 without saving or calling the AI")
     scrape.set_defaults(func=cmd_scrape)
 
     links = sub.add_parser("links", help="Print every link of a page as JSON (address and text)")

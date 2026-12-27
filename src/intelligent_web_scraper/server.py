@@ -22,7 +22,7 @@ from .collect import MAX_RECORDS
 from .config import _validate_text, uploads_dir
 from .db import Database
 from .errors import UserError
-from .export import EXPORTERS
+from .export import EXPORTERS, filter_and_order
 from .pipeline import Pipeline, ScrapeOptions
 from .sources import SUPPORTED_EXT, resolve_source
 
@@ -66,6 +66,20 @@ class JobRequest(BaseModel):
                 raise ValueError(err)
             out.append(cleaned)
         return out
+
+
+class PreviewRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=2000)
+    respect_robots: bool = True
+    force_browser: bool = False
+
+    @field_validator("url")
+    @classmethod
+    def _check_url(cls, value: str) -> str:
+        cleaned, err = _validate_text("url", value, max_len=2000)
+        if err:
+            raise ValueError(err)
+        return cleaned
 
 
 def _hostname(value: str) -> str:
@@ -138,6 +152,17 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
     _cleanup_uploads()
     runner = pipeline or Pipeline(database)
     pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="scrape")
+    cancels_lock = threading.Lock()
+    active_cancels: dict[str, threading.Event] = {}
+
+    def _run_job(job_id: str, options: ScrapeOptions, ev: threading.Event) -> None:
+        try:
+            runner.run(job_id, options, cancel_event=ev)
+        except TypeError:
+            runner.run(job_id, options)
+        finally:
+            with cancels_lock:
+                active_cancels.pop(job_id, None)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):  # type: ignore[no-untyped-def]
@@ -232,8 +257,24 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
             regenerate_schema=req.regenerate_schema,
         )
         job_id = database.create_job(url, options.to_json())
-        pool.submit(runner.run, job_id, options)
+        ev = threading.Event()
+        with cancels_lock:
+            active_cancels[job_id] = ev
+        pool.submit(_run_job, job_id, options, ev)
         return {"id": job_id}
+
+    @app.post("/api/preview")
+    def preview_url(req: PreviewRequest) -> dict[str, Any]:
+        try:
+            return runner.preview(req.url, respect_robots=req.respect_robots, force_browser=req.force_browser)
+        except UserError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            from .fetch import FetchError
+
+            if isinstance(exc, FetchError):
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise
 
     @app.post("/api/upload")
     async def upload(request: Request, name: str = "upload") -> dict[str, str]:
@@ -285,14 +326,47 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
         job["items"] = database.get_items(job_id, limit=max(1, min(limit, 5000)))
         return job
 
+    @app.post("/api/jobs/{job_id}/cancel")
+    def cancel_job(job_id: str) -> dict[str, bool]:
+        job = database.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Unknown job")
+        with cancels_lock:
+            ev = active_cancels.get(job_id)
+        if ev is not None:
+            ev.set()
+        if job["status"] == "queued":
+            database.update_job(job_id, status="cancelled", error="Cancelled by user", finished_at=time.time())
+        return {"ok": True}
+
+    @app.delete("/api/jobs/{job_id}")
+    def delete_job_api(job_id: str) -> dict[str, bool]:
+        job = database.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Unknown job")
+        if job["status"] in ("queued", "running"):
+            raise HTTPException(status_code=409, detail="Stop the running job before deleting it")
+        return {"deleted": database.delete_job(job_id)}
+
     @app.get("/api/jobs/{job_id}/export")
-    def export_job(job_id: str, format: str = "csv") -> Response:
+    def export_job(job_id: str, format: str = "csv", q: str | None = None, cols: str | None = None) -> Response:
         if format not in EXPORTERS:
             raise HTTPException(status_code=400, detail="format must be csv, json or xlsx")
+        if q is not None:
+            _, q_err = _validate_text("q", q, max_len=200, allow_empty=True)
+            if q_err:
+                raise HTTPException(status_code=400, detail=q_err)
+        col_list: list[str] | None = None
+        if cols is not None:
+            _, cols_err = _validate_text("cols", cols, max_len=500, allow_empty=True)
+            if cols_err:
+                raise HTTPException(status_code=400, detail=cols_err)
+            col_list = [c.strip() for c in cols.split(",") if c.strip()]
         if database.get_job(job_id) is None:
             raise HTTPException(status_code=404, detail="Unknown job")
         render, mime, ext = EXPORTERS[format]
-        body = render(database.get_items(job_id))
+        items = filter_and_order(database.get_items(job_id), q=q, cols=col_list)
+        body = render(items)
         return Response(
             body,
             media_type=mime,

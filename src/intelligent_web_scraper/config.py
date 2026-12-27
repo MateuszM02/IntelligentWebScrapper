@@ -125,6 +125,7 @@ class Settings:
     # Pause between scroll / "show more" rounds in the browser (slow sites need more).
     scroll_pause_ms: int = 1200
     user_agent: str = DEFAULT_UA
+    accept_language: str = "en,pl;q=0.8"
     # How much trimmed HTML is sent to the AI (characters).
     sample_chars: int = 60_000
 
@@ -140,6 +141,7 @@ ENV_MAP = {
     "http_timeout_s": "INTELLIGENT_WEB_SCRAPER_HTTP_TIMEOUT",
     "scroll_pause_ms": "INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS",
     "user_agent": "INTELLIGENT_WEB_SCRAPER_UA",
+    "accept_language": "INTELLIGENT_WEB_SCRAPER_ACCEPT_LANGUAGE",
     "sample_chars": "INTELLIGENT_WEB_SCRAPER_SAMPLE_CHARS",
 }
 
@@ -225,6 +227,13 @@ def validate_settings_updates(updates: dict[str, Any]) -> tuple[dict[str, Any], 
             errors.append(err)
         else:
             cleaned["user_agent"] = val_clean
+
+    if "accept_language" in updates:
+        val_clean, err = _validate_text("accept_language", updates["accept_language"], max_len=120)
+        if err:
+            errors.append(err)
+        else:
+            cleaned["accept_language"] = val_clean
 
     int_bounds = {
         "llm_timeout_s": (5, 3600),
@@ -417,5 +426,6 @@ def get_settings() -> Settings:
         http_timeout_s=_parse_float(_pick_num(env("INTELLIGENT_WEB_SCRAPER_HTTP_TIMEOUT"), saved.get("http_timeout_s")), 30.0, minimum=1.0),
         scroll_pause_ms=_parse_int(_pick_num(env("INTELLIGENT_WEB_SCRAPER_SCROLL_PAUSE_MS"), saved.get("scroll_pause_ms")), 1200, minimum=0),
         user_agent=_parse_str(env("INTELLIGENT_WEB_SCRAPER_UA"), saved.get("user_agent"), DEFAULT_UA),
+        accept_language=_parse_str(env("INTELLIGENT_WEB_SCRAPER_ACCEPT_LANGUAGE"), saved.get("accept_language"), "en,pl;q=0.8"),
         sample_chars=_parse_int(_pick_num(env("INTELLIGENT_WEB_SCRAPER_SAMPLE_CHARS"), saved.get("sample_chars")), 60_000, minimum=1000),
     )

@@ -188,6 +188,13 @@ class Database:
                 (time.time(),),
             )
 
+    def delete_job(self, job_id: str) -> bool:
+        """Delete a job and all of its collected items in one transaction."""
+        with self._tx() as c:
+            c.execute("DELETE FROM items WHERE job_id=?", (job_id,))
+            cur = c.execute("DELETE FROM jobs WHERE id=?", (job_id,))
+            return cur.rowcount > 0
+
     # ---- items ---------------------------------------------------------
     def add_items(self, job_id: str, rows: list[dict[str, Any]]) -> None:
         with self._tx() as c:

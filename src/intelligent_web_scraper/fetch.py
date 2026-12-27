@@ -7,6 +7,8 @@ import json
 import os
 import re
 import shutil
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -244,41 +246,61 @@ _BINARY_CONTENT_TYPES = {
 }
 
 
+_TRANSIENT_STATUSES = (502, 503, 504)  # never retry HTTP 429 immediately: stop politely as tested
+_RETRY_BACKOFF_S = (2.0, 6.0)
+_MAX_RETRY_AFTER_S = 30.0
+
+
+def _retry_after_seconds(resp: httpx.Response, fallback: float) -> float:
+    raw = (resp.headers.get("retry-after") or "").strip()
+    if raw.isdigit():
+        return min(float(raw), _MAX_RETRY_AFTER_S)
+    return fallback
+
+
 class HttpFetcher:
     tier = "http"
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, sleep: Callable[[float], None] = time.sleep, max_retries: int = 2) -> None:
+        self._sleep = sleep
+        self._max_retries = max_retries
         self._client = httpx.Client(
             follow_redirects=True,
             timeout=settings.http_timeout_s,
             headers={
                 "User-Agent": settings.user_agent,
                 "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
-                "Accept-Language": "en,pl;q=0.8",
+                "Accept-Language": settings.accept_language,
             },
         )
 
     def fetch(self, url: str) -> Page:
-        try:
-            with self._client.stream("GET", url) as resp:
-                if resp.status_code >= 400:
-                    raise FetchError(f"{url} answered HTTP {resp.status_code}", status=resp.status_code)
-                ctype = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
-                if ctype.startswith(_BINARY_CONTENT_PREFIXES) or ctype in _BINARY_CONTENT_TYPES:
-                    raise FetchError(f"{url} returned non-HTML content ({ctype})", browser_may_help=False)
-                chunks: list[bytes] = []
-                total = 0
-                for chunk in resp.iter_bytes():
-                    total += len(chunk)
-                    if total > MAX_HTML_BYTES:
-                        raise FetchError(f"{url} exceeds the {MAX_HTML_BYTES // (1024 * 1024)} MB response limit", browser_may_help=False)
-                    chunks.append(chunk)
-                raw = b"".join(chunks)
-                enc = resp.encoding or "utf-8"
-                text = raw.decode(enc, errors="replace")
-                return Page(url=str(resp.url), html=text, status=resp.status_code, tier="http")
-        except httpx.HTTPError as exc:
-            raise FetchError(f"HTTP request failed: {exc}") from exc
+        for attempt in range(self._max_retries + 1):
+            try:
+                with self._client.stream("GET", url) as resp:
+                    if resp.status_code in _TRANSIENT_STATUSES and attempt < self._max_retries:
+                        wait = _retry_after_seconds(resp, _RETRY_BACKOFF_S[min(attempt, len(_RETRY_BACKOFF_S) - 1)])
+                        self._sleep(wait)
+                        continue
+                    if resp.status_code >= 400:
+                        raise FetchError(f"{url} answered HTTP {resp.status_code}", status=resp.status_code)
+                    ctype = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+                    if ctype.startswith(_BINARY_CONTENT_PREFIXES) or ctype in _BINARY_CONTENT_TYPES:
+                        raise FetchError(f"{url} returned non-HTML content ({ctype})", browser_may_help=False)
+                    chunks: list[bytes] = []
+                    total = 0
+                    for chunk in resp.iter_bytes():
+                        total += len(chunk)
+                        if total > MAX_HTML_BYTES:
+                            raise FetchError(f"{url} exceeds the {MAX_HTML_BYTES // (1024 * 1024)} MB response limit", browser_may_help=False)
+                        chunks.append(chunk)
+                    raw = b"".join(chunks)
+                    enc = resp.encoding or "utf-8"
+                    text = raw.decode(enc, errors="replace")
+                    return Page(url=str(resp.url), html=text, status=resp.status_code, tier="http")
+            except httpx.HTTPError as exc:
+                raise FetchError(f"HTTP request failed: {exc}") from exc
+        raise FetchError(f"{url} failed after {self._max_retries + 1} attempts")
 
     def close(self) -> None:
         self._client.close()

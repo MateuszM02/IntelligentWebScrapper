@@ -28,7 +28,7 @@ from urllib.parse import urlparse
 
 from .collect import Collector, ScrapeOptions, row_key
 from .config import Settings
-from .errors import UserError
+from .errors import JobCancelled, UserError
 from .extract import Extraction, Extractor
 from .fetch import (
     BOT_CHECK_WAIT_S,
@@ -109,12 +109,14 @@ class WebCrawl:
         log: Log,
         match_fields=None,
         field_cache: dict[str, list[str]] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> None:
         self.url, self.opts, self.settings = url, opts, settings
         self.collector, self.extractor, self.log = collector, extractor, log
         self._fetchers, self._factory, self._sleep = fetchers, fetcher_factory, sleep
         self._match_fields = match_fields
         self._field_cache = field_cache
+        self._cancel = cancel_event
         self.key = host_key(url)
         self.max_pages = min(opts.max_pages or MAX_PAGES, MAX_PAGES)
         self.pages = 0                    # pages (or batches) read so far
@@ -150,12 +152,17 @@ class WebCrawl:
             self.log(str(exc))
             return method
 
+    def _check_cancelled(self) -> None:
+        if self._cancel is not None and self._cancel.is_set():
+            raise JobCancelled("Cancelled by user")
+
     def _more_pages(self, page: Page, method: str) -> str:
         paginator = Paginator(self.extraction.schema)
         pending: Candidate | None = None          # an address the browser pass handed back
         browsed: set[str] = set()
 
         while not self._limit_reached():
+            self._check_cancelled()
             if pending:
                 candidates, authoritative, pending = [pending], True, None
             else:
@@ -418,11 +425,16 @@ class WebCrawl:
 
     def _pause(self) -> None:
         """Requests to one site are at least `delay` apart, also across jobs running at the same time."""
+        self._check_cancelled()
         host = urlparse(self.url).netloc
         with _HOST_LOCKS[host]:
             wait = _LAST_REQUEST.get(host, float("-inf")) + self.delay - time.monotonic()
             if wait > 0:
-                self._sleep(wait)
+                if self._cancel is not None:
+                    if self._cancel.wait(wait):
+                        raise JobCancelled("Cancelled by user")
+                else:
+                    self._sleep(wait)
             _LAST_REQUEST[host] = time.monotonic()
 
     def _refused(self, status: int | None, browser: bool) -> None:
