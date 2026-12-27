@@ -310,7 +310,7 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
             raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="Body must be a JSON object")
-        errors = config.save_preset(str(body.get("name") or ""), body)
+        errors = config.save_preset(body.get("name"), body)
         if errors:
             raise HTTPException(status_code=400, detail="; ".join(errors))
         return {"ok": True, "presets": config.load_presets()}

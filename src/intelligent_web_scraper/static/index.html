@@ -450,10 +450,11 @@ renderFieldMatchHint();
 $('form').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!addFields('only') || !addFields('skip')) return;
-  const urlVal = $('url').value.trim();
+  const rawUrl = $('url').value;
+  const urlVal = rawUrl.trim();
   const rawRecords = $('records').value.trim();
   const rawPages = $('pages').value.trim();
-  if (!urlVal || hasControlChars(urlVal) || urlVal.length > 2000) {
+  if (!urlVal || hasControlChars(rawUrl) || urlVal.length > 2000) {
     setStatus('Enter a valid URL or file path (1-2000 chars, no control characters).', 'err');
     return;
   }

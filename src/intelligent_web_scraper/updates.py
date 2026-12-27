@@ -432,12 +432,18 @@ def _update_from_git(folder: Path, dry_run: bool, force: bool, emit: Callable[[s
     return _git_apply_incoming(folder, remote, branch, head_sha, remote_sha, ahead, behind, dirty, dry_run, force, emit)
 
 
-def _safe_extract_zip(zf: zipfile.ZipFile, dest: Path) -> None:
-    """Extract a ZIP archive while blocking Zip Slip traversal and symlink entries."""
+MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
+
+
+def _safe_extract_zip(zf: zipfile.ZipFile, dest: Path, max_bytes: int = MAX_ARCHIVE_BYTES) -> None:
+    """Extract a ZIP archive while blocking Zip Slip traversal, backslashes, symlinks, and zip bombs."""
     dest_root = dest.resolve()
     dest_root.mkdir(parents=True, exist_ok=True)
+    total_written = 0
     for info in zf.infolist():
         name = info.filename
+        if "\\" in name:
+            raise ValueError(f"Archive contains disallowed backslash path: {name}")
         # Block symlinks (POSIX S_IFLNK = 0o120000)
         mode = (info.external_attr >> 16) & 0o170000
         if mode == 0o120000:
@@ -453,7 +459,11 @@ def _safe_extract_zip(zf: zipfile.ZipFile, dest: Path) -> None:
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
             with zf.open(info) as src, target.open("wb") as out:
-                shutil.copyfileobj(src, out)
+                while chunk := src.read(65536):
+                    total_written += len(chunk)
+                    if total_written > max_bytes:
+                        raise ValueError("Archive exceeds maximum extracted size limit")
+                    out.write(chunk)
 
 
 def _update_from_archive(folder: Path | None, dry_run: bool, force: bool, emit: Callable[[str], None]) -> int:

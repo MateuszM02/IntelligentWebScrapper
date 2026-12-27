@@ -119,7 +119,7 @@ def _has_load_more_doc(doc) -> bool:
         text = " ".join((el.text_content() or el.get("value") or el.get("aria-label") or "").split())
         if not text or len(text) > 60 or not LOAD_MORE.search(text):
             continue
-        if el.tag == "a" and (el.get("href") or "#") not in ("#",) and not (el.get("href") or "").lower().startswith("javascript:"):
+        if el.tag == "a" and (el.get("href") or "#") not in ("#",) and not (el.get("href") or "").strip().lower().startswith("javascript:"):
             continue
         return True
     return False

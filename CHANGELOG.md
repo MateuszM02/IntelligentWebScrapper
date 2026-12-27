@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.36.0
+- Fixed verifier findings: reject non-string preset names cleanly in `POST /api/presets`, check raw URL input for control characters in the Web UI, strip whitespace before `javascript:` check in `pagination._has_load_more_doc`, add backslash and decompressed-size caps to `updates._safe_extract_zip`, and wire `_BadFetcher` assertions in `tests/test_bugfixes.py`.
+
 ## 0.35.0
 - Extracted `PROGRESSIVE_JS` to `static/progressive.js` and admin CLI handlers to `cli_commands.py` (dropping both `fetch.py` and `cli.py` below 500 LOC with full re-exports).
 - Removed `build_parser()` disk side effect (`--timeout` defaults to `None`, resolved inside `cmd_ask`).

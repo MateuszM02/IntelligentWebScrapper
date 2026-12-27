@@ -139,30 +139,41 @@ def test_wave1_security_and_robustness_regressions(db, monkeypatch, tmp_path):
     llm._codex("hi", "gpt-6.2-sol", "sys", config.Settings(provider="chatgpt"))
     assert "OPENAI_API_KEY" not in seen_envs[-1]
 
-    # 7. Pipeline persists usage_json even on job error & closes all fetchers
+    # 7. Pipeline persists usage_json even on job error & closes all fetchers even if one .close() fails
     closed: list[str] = []
 
     class _BadFetcher:
         def __init__(self, tag: str) -> None:
             self.tag = tag
 
+        def fetch(self, _url: str):
+            from intelligent_web_scraper.fetch import Page
+
+            return Page(url="https://example.com", html="<html><body><div id='__next'></div></body></html>", status=200, tier=self.tag)
+
         def close(self) -> None:
             closed.append(self.tag)
-            if self.tag == "a":
+            if self.tag == "http":
                 raise RuntimeError("boom")
 
-    pipe = Pipeline(db, settings=config.Settings(provider="claude"))
-    job_id = db.create_job("ftp://invalid.example", {})
+    def bad_factory(tier: str, _settings, **_kw):
+        return _BadFetcher(tier)
+
     from intelligent_web_scraper.pipeline import ScrapeOptions
 
-    pipe.run(job_id, ScrapeOptions(url="ftp://invalid.example", max_records=5))
+    pipe = Pipeline(db, settings=config.Settings(provider="claude"), fetcher_factory=bad_factory)
+    job_id = db.create_job("https://example.com", {})
+    pipe.run(job_id, ScrapeOptions(url="https://example.com", max_records=5, respect_robots=False))
     job = db.get_job(job_id)
     assert job is not None and job["status"] == "error" and job["usage"] == {"calls": 0, "input_tokens": 0, "output_tokens": 0}
+    assert "http" in closed and "browser" in closed and len(closed) == 2
 
-    # 8. CLI ask rejects arbitrary model name outside enum
+    # 8. CLI ask rejects arbitrary model name outside enum + server rejects non-string preset name
     monkeypatch.setattr(cli, "get_settings", lambda: config.Settings(provider="antigravity"))
     monkeypatch.setattr(cli, "warn_if_outdated", lambda: None)
     assert cli.main(["ask", "--model", "not-a-real-model"]) == 2
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        assert c.post("/api/presets", json={"name": 123, "url": "https://example.com"}).status_code == 400
 
 
 def test_wave2_token_and_latency_regressions(monkeypatch, tmp_path):
