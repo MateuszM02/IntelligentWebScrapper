@@ -226,7 +226,7 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-let currentJob = null, rows = [], cols = [], sortCol = null, sortAsc = true, poll = null;
+let currentJob = null, rows = [], cols = [], sortCol = null, sortAsc = true, poll = null, lastRenderedKey = '';
 
 function el(tag, props = {}, text) {
   const e = document.createElement(tag);
@@ -273,6 +273,9 @@ function isUrl(v) { return typeof v === 'string' && /^https?:\/\//i.test(v) && !
 
 function renderTable() {
   const q = $('filter').value.trim().toLowerCase();
+  const renderKey = `${currentJob}:${rows.length}:${cols.join('\0')}:${sortCol || ''}:${sortAsc}:${q}`;
+  if (renderKey === lastRenderedKey) return;
+  lastRenderedKey = renderKey;
   let view = rows;
   if (q) view = rows.filter(r => cols.some(c => String(r[c] ?? '').toLowerCase().includes(q)));
   if (sortCol) {
@@ -338,11 +341,16 @@ async function watch(id) {
       showJob(job);
       if (job.status === 'done' || job.status === 'error') {
         clearInterval(poll); $('go').disabled = false; loadJobs();
+        return false;
       }
-    } catch (e) { clearInterval(poll); $('go').disabled = false; setStatus(e.message, 'err'); }
+      return true;
+    } catch (e) {
+      clearInterval(poll); $('go').disabled = false; setStatus(e.message, 'err');
+      return false;
+    }
   };
-  await tick();
-  poll = setInterval(tick, 1200);
+  const running = await tick();
+  if (running) poll = setInterval(tick, 1200);
 }
 
 async function uploadFile(file) {

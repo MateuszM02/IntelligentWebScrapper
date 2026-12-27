@@ -356,7 +356,8 @@ def match_fields(
         f"{FIELDS_INSTRUCTIONS}\nREQUESTED: {json.dumps(requested, ensure_ascii=False)}\n"
         f"COLUMNS: {json.dumps(columns, ensure_ascii=False)}"
     )
-    reply = extract_json_object(ask(data, s))
+    reply_text, _, _ = complete(data, model="fast", settings=s)
+    reply = extract_json_object(reply_text)
     allowed = set(columns)
     out: dict[str, list[str]] = {}
     for name in requested:

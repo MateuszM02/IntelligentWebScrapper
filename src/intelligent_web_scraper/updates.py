@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -187,18 +188,55 @@ def record_install_metadata(folder: Path, version: str | None = None) -> Path:
     return p
 
 
+UPDATE_CACHE_TTL_S = 12 * 3600
+
+
+def _update_cache_path() -> Path:
+    return data_dir() / "update_check.json"
+
+
+def _cached_github_version(folder: Path) -> str | None:
+    cache_path = _update_cache_path()
+    try:
+        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+        if (
+            isinstance(cached, dict)
+            and cached.get("folder") == str(folder)
+            and isinstance(cached.get("checked_at"), (int, float))
+            and time.time() - float(cached["checked_at"]) < UPDATE_CACHE_TTL_S
+        ):
+            val = cached.get("github_version")
+            return val if isinstance(val, str) or val is None else None
+    except (OSError, ValueError):
+        pass
+    ver = github_version(folder)
+    try:
+        _atomic_write_json(cache_path, {
+            "folder": str(folder),
+            "checked_at": time.time(),
+            "github_version": ver,
+        })
+    except OSError:
+        pass
+    return ver
+
+
 def check(online: bool | None = None) -> UpdateStatus:
-    """Compare this copy with its install folder and with GitHub; warnings say what to run."""
+    """Compare this copy with its install folder and with GitHub; warnings say what to run.
+
+    When `online` is None (automatic startup check), GitHub checks are disk-cached for 12 h.
+    """
     status = UpdateStatus(current=__version__)
     folder = installed_from()
     if folder is None:
         return status
     status.folder = folder
     status.folder_version = version_in((folder / VERSION_FILE).read_text(encoding="utf-8", errors="replace"))
+    auto_online = online is None
     if online is None:
         online = os.environ.get("INTELLIGENT_WEB_SCRAPER_NO_UPDATE_CHECK") != "1"
     if online:
-        status.github_version = github_version(folder)
+        status.github_version = _cached_github_version(folder) if auto_online else github_version(folder)
 
     if is_newer(status.folder_version, status.current):
         status.warnings.append(

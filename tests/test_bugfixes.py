@@ -163,3 +163,72 @@ def test_wave1_security_and_robustness_regressions(db, monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "get_settings", lambda: config.Settings(provider="antigravity"))
     monkeypatch.setattr(cli, "warn_if_outdated", lambda: None)
     assert cli.main(["ask", "--model", "not-a-real-model"]) == 2
+
+
+def test_wave2_token_and_latency_regressions(monkeypatch, tmp_path):
+    from intelligent_web_scraper import collect, updates
+
+    # 1. match_fields routes to "fast" tier instead of default "strong"
+    seen_models: list[str | None] = []
+
+    def fake_complete(text, model=None, system=llm.SYSTEM, settings=None):
+        seen_models.append(model)
+        return '{"pay": ["salary"]}', {"input_tokens": 5, "output_tokens": 3}, "mock-fast"
+
+    monkeypatch.setattr(llm, "complete", fake_complete)
+    assert llm.match_fields(["pay"], ["title", "salary"]) == {"pay": ["salary"]}
+    assert seen_models == ["fast"]
+
+    # 2. Collector._resolve_fields skips re-asking when no new columns appear (and checks new columns)
+    calls: list[list[str]] = []
+
+    def fake_match(names: list[str], cols: list[str]) -> dict[str, list[str]]:
+        calls.append(list(names))
+        return {n: ["salary"] if n == "pay" and "salary" in cols else [] for n in names}
+
+    class _MemDB:
+        def clear_items(self, job_id: str) -> None:
+            pass
+
+        def add_items(self, job_id: str, rows: list[dict]) -> None:
+            pass
+
+    opts = collect.ScrapeOptions(url="https://example.com", fields=["pay"], exclude=[], field_match="llm", max_records=10)
+    collector = collect.Collector(_MemDB(), "j1", opts, fake_match, lambda _: None)
+    collector.add([{"title": "A", "salary": "1"}])
+    collector.add([{"title": "B", "salary": "2"}])
+    assert calls == [["pay"]]
+
+    # 3. _browser_status_cached avoids repeated Playwright checks within TTL
+    probes = 0
+
+    def fake_browser_status():
+        nonlocal probes
+        probes += 1
+        return {"ok": True, "detail": "cached test"}
+
+    monkeypatch.setattr(server, "_browser_status", fake_browser_status)
+    with server._STATUS_LOCK:
+        server._browser_cache.update(at=0.0, value=None)
+    assert server._browser_status_cached()["ok"] is True
+    assert server._browser_status_cached()["ok"] is True
+    assert probes == 1
+
+    # 4. updates.check() (auto mode) caches github_version on disk within TTL
+    monkeypatch.setenv("INTELLIGENT_WEB_SCRAPER_HOME", str(tmp_path))
+    monkeypatch.delenv("INTELLIGENT_WEB_SCRAPER_NO_UPDATE_CHECK", raising=False)
+    folder = tmp_path / "repo"
+    (folder / "src" / "intelligent_web_scraper").mkdir(parents=True)
+    (folder / "src" / "intelligent_web_scraper" / "__init__.py").write_text('__version__ = "0.1.0"\n', encoding="utf-8")
+    gh_calls = 0
+
+    def fake_gh(_folder):
+        nonlocal gh_calls
+        gh_calls += 1
+        return "99.0.0"
+
+    monkeypatch.setattr(updates, "installed_from", lambda: folder)
+    monkeypatch.setattr(updates, "github_version", fake_gh)
+    assert updates.check().github_version == "99.0.0"
+    assert updates.check().github_version == "99.0.0"
+    assert gh_calls == 1

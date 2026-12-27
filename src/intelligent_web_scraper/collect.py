@@ -1,9 +1,10 @@
 """What a job asks for (ScrapeOptions) and where its records go (Collector)."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
 import re
-from typing import Any, Callable
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from typing import Any
 
 from .db import Database
 from .links import with_offer_url

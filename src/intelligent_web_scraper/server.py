@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -83,18 +84,35 @@ def _cleanup_uploads() -> None:
             pass
 
 
+_STATUS_LOCK = threading.Lock()
 _llm_cache: dict[str, Any] = {"at": 0.0, "value": None}
+_browser_cache: dict[str, Any] = {"at": 0.0, "value": None}
 
 
 def invalidate_llm_status_cache() -> None:
     """Force the next /api/health call to re-check LLM readiness (called after settings updates)."""
-    _llm_cache.update(at=0.0, value=None)
+    with _STATUS_LOCK:
+        _llm_cache.update(at=0.0, value=None)
 
 
 def _llm_status_cached() -> tuple[bool, str]:
-    if _llm_cache["value"] is None or time.time() - _llm_cache["at"] > 60:
-        _llm_cache.update(at=time.time(), value=llm.status())
-    return _llm_cache["value"]
+    with _STATUS_LOCK:
+        if _llm_cache["value"] is not None and time.time() - _llm_cache["at"] <= 60:
+            return _llm_cache["value"]
+    value = llm.status()
+    with _STATUS_LOCK:
+        _llm_cache.update(at=time.time(), value=value)
+    return value
+
+
+def _browser_status_cached(ttl_s: float = 120.0) -> dict[str, Any]:
+    with _STATUS_LOCK:
+        if _browser_cache["value"] is not None and time.time() - _browser_cache["at"] <= ttl_s:
+            return dict(_browser_cache["value"])
+    value = _browser_status()
+    with _STATUS_LOCK:
+        _browser_cache.update(at=time.time(), value=value)
+    return dict(value)
 
 
 def _browser_status() -> dict[str, Any]:
@@ -173,7 +191,7 @@ def create_app(db: Database | None = None, pipeline: Pipeline | None = None) -> 
         return {
             "version": __version__,
             "llm": {"ok": ok, "detail": detail},
-            "browser": _browser_status(),
+            "browser": _browser_status_cached(),
         }
 
     @app.get("/api/settings")

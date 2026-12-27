@@ -771,7 +771,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not getattr(args, "func", None):
         args = parser.parse_args(["serve", *raw_argv])
-    skip_update_warn = {cmd_doctor, cmd_ask, cmd_provider, cmd_update, cmd_version, cmd_completion}
+    skip_update_warn = {
+        cmd_doctor, cmd_ask, cmd_provider, cmd_update, cmd_version, cmd_completion,
+        cmd_config, cmd_schemas, cmd_history, cmd_export,
+    }
     if args.func not in skip_update_warn:   # doctor/version report it themselves; ask/completion are for scripts
         warn_if_outdated()
     try:
