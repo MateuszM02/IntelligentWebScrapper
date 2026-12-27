@@ -70,6 +70,7 @@
   th { position: sticky; top: 0; background: var(--card); cursor: pointer; white-space: nowrap; }
   a { color: var(--accent); }
   .jobs button { width: 100%; text-align: left; margin-bottom: 6px; }
+  .jobs button.job-del { width: auto; flex: 0 0 auto; padding: 4px 10px; text-align: center; }
   .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
   .toolbar .grow { flex: 1 1 200px; }
   @media (max-width: 600px) { th, td { max-width: 220px; } }
@@ -530,8 +531,11 @@ document.querySelectorAll('[data-fmt]').forEach(b => b.addEventListener('click',
 $('copy-tsv').addEventListener('click', async () => {
   const q = $('filter').value.trim().toLowerCase();
   const view = q ? rows.filter(r => cols.some(c => String(r[c] ?? '').toLowerCase().includes(q))) : rows;
-  const clean = v => String(v ?? '').replace(/[\t\r\n]+/g, ' ');
-  const tsv = [cols.map(clean).join('\t'), ...view.map(r => cols.map(c => clean(r[c])).join('\t'))].join('\n');
+  const safe = v => {
+    const t = String(v ?? '').replace(/[\t\r\n]+/g, ' ');
+    return /^[=+@]|^-(?![\d., ]+$)/.test(t) ? "'" + t : t;
+  };
+  const tsv = [cols.map(safe).join('\t'), ...view.map(r => cols.map(c => safe(r[c])).join('\t'))].join('\n');
   try {
     await navigator.clipboard.writeText(tsv);
     setStatus(`Copied ${view.length} row(s) as TSV.`, 'ok');
@@ -554,10 +558,14 @@ async function loadJobs() {
       b.onclick = () => watch(j.id);
       wrap.append(b);
       if (j.status !== 'queued' && j.status !== 'running') {
-        const del = el('button', { className: 'secondary', type: 'button', title: 'Delete job', style: 'padding:4px 10px;' }, '×');
+        const del = el('button', { className: 'secondary job-del', type: 'button', title: 'Delete job' }, '×');
         del.onclick = async () => {
           try {
             await api('/api/jobs/' + j.id, { method: 'DELETE' });
+            if (currentJob === j.id) {
+              clearTimeout(timer); currentJob = null; rows = []; cols = [];
+              $('results').hidden = true; $('log').hidden = true;
+            }
             await loadJobs();
           } catch (e) { setStatus('Could not delete job: ' + e.message, 'err'); }
         };

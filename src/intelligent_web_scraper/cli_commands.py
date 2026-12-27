@@ -349,11 +349,12 @@ def cmd_login(args: argparse.Namespace) -> int:
     print(f"Opening browser window for {args.url}. Sign in, then close the browser window when done…")
     try:
         open_login_window(args.url, get_settings())
-    except FetchError as exc:
+    except (FetchError, OSError, RuntimeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print("\nLogin window closed.")
+        return 130
     print("Browser session saved.")
     return 0
 

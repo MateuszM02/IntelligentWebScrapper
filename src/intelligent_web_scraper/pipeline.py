@@ -123,7 +123,9 @@ class Pipeline:
                         cancel_event=cancel_event,
                     ).run()
                 else:
-                    method = self._scrape_local(options, source, log, collector, extractor, matcher, shared_mapping)
+                    method = self._scrape_local(
+                        options, source, log, collector, extractor, matcher, shared_mapping, cancel_event=cancel_event
+                    )
                 if collector.missing_mandatory:
                     log(f"Warning: mandatory column(s) not found on page: {', '.join(collector.missing_mandatory)}.")
             self.db.update_job(
@@ -233,6 +235,7 @@ class Pipeline:
         extractor: Extractor,
         matcher=None,
         field_cache: dict[str, list[str]] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> str:
         path = Path(source.location)
         is_dir = source.kind == "dir"
@@ -243,6 +246,8 @@ class Pipeline:
             )
         method = ""
         for index, file in enumerate(files, 1):
+            if cancel_event is not None and cancel_event.is_set():
+                raise JobCancelled("Cancelled by user")
             if collector.full:
                 log(f"Reached the record limit ({collector.limit}).")
                 break
@@ -253,7 +258,7 @@ class Pipeline:
                 used = self._read_local_file(
                     file, opts, collector, extractor, log,
                     {"source_file": file.name} if is_dir else None,
-                    matcher=matcher, field_cache=field_cache,
+                    matcher=matcher, field_cache=field_cache, cancel_event=cancel_event,
                 )
             except (UserError, llm.LLMError, SchemaError) as exc:
                 if not is_dir:
@@ -276,6 +281,7 @@ class Pipeline:
         extra: dict | None,
         matcher=None,
         field_cache: dict[str, list[str]] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> str:
         ext = path.suffix.lower()
         if ext in HTML_EXT or ext in MHTML_EXT:
@@ -319,10 +325,10 @@ class Pipeline:
                 return "pdf-table"
             if content.truncated:
                 log("Only the first pages of this long PDF are read.")
-            return self._records_from_text(content.pages, path.name, collector, log, extra, "pdf-text")
+            return self._records_from_text(content.pages, path.name, collector, log, extra, "pdf-text", cancel_event)
         if ext in TEXT_EXT:
             text = decode_text(path.read_bytes())
-            return self._records_from_text([text], path.name, collector, log, extra, "text")
+            return self._records_from_text([text], path.name, collector, log, extra, "text", cancel_event)
         if ext == ".json":
             collector.add(rows_from_json_file(path), extra)
             return "json"
@@ -336,6 +342,7 @@ class Pipeline:
         log: Callable[[str], None],
         extra: dict | None,
         method: str,
+        cancel_event: threading.Event | None = None,
     ) -> str:
         chunks = chunk_pages(pages)
         if not chunks:
@@ -345,6 +352,8 @@ class Pipeline:
             chunks = chunks[:MAX_CHUNKS]
         before = collector.total
         for number, chunk in enumerate(chunks, 1):
+            if cancel_event is not None and cancel_event.is_set():
+                raise JobCancelled("Cancelled by user")
             if collector.full:
                 break
             log(f"Asking the AI to read part {number}/{len(chunks)} of {label}…")

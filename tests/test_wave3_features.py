@@ -137,8 +137,49 @@ def test_preview_api_and_cli_dry_run_use_zero_ai_calls(db, monkeypatch, capsys):
     monkeypatch.setattr(db, "close", lambda: None)
     monkeypatch.setattr(pipe_mod, "Pipeline", lambda _d: pipe)
     try:
-        assert cli.main(["scrape", "https://example.com/jobs", "-n", "5", "--no-robots", "--dry-run"]) == 0
+        assert cli.main(["scrape", "https://example.com/jobs", "--no-robots", "--dry-run"]) == 0
         out = capsys.readouterr().out
         assert "Preview:" in out and "json-ld" in out and "0 AI calls" in out
     finally:
         monkeypatch.setattr(db, "close", orig_close)
+
+
+def test_v041_verifier_regressions(db):
+    import time
+
+    # _run_job must not double-execute when runner.run raises TypeError internally.
+    calls = 0
+
+    class _BuggyPipe:
+        def run(self, job_id, options, cancel_event=None):
+            nonlocal calls
+            calls += 1
+            raise TypeError("internal bug")
+
+    app = server.create_app(db=db, pipeline=_BuggyPipe())  # type: ignore[arg-type]
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:
+        resp = c.post("/api/jobs", json={"url": "https://example.com/jobs", "max_records": 5})
+        assert resp.status_code == 200
+        time.sleep(0.15)
+    assert calls == 1
+
+    # Atomic cancel/delete helpers never overwrite done jobs or delete running jobs.
+    done_id = db.create_job("https://example.com/done", {})
+    db.update_job(done_id, status="done")
+    assert db.cancel_queued_job(done_id) is False
+    assert db.get_job(done_id)["status"] == "done"
+
+    run_id = db.create_job("https://example.com/run", {})
+    db.update_job(run_id, status="running")
+    assert db.delete_finished_job(run_id) == "active"
+    assert db.delete_finished_job("missing") == "not_found"
+
+    # Finite float parsing, falsy filter_and_order values, \r stripping in to_tsv, ASCII retry-after.
+    assert config._parse_float("inf", 1.5) == 1.5
+    assert export.filter_and_order([{"n": 0, "ok": False}], q="0") == [{"n": 0, "ok": False}]
+    assert export.filter_and_order([{"n": 0, "ok": False}], q="false") == [{"n": 0, "ok": False}]
+    assert "\r" not in export.to_tsv([{"a": "line1\r\nline2"}])
+
+    from types import SimpleNamespace
+
+    assert fetch._retry_after_seconds(SimpleNamespace(headers={"retry-after": "²"}), 2.0) == 2.0  # type: ignore[arg-type]

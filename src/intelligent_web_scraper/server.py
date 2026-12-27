@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import re
 import shutil
 import threading
@@ -132,7 +133,11 @@ def _browser_status_cached(ttl_s: float = 120.0) -> dict[str, Any]:
 
 
 def _browser_status() -> dict[str, Any]:
-    if importlib.util.find_spec("crawl4ai") is None:
+    try:
+        spec = importlib.util.find_spec("crawl4ai")
+    except ValueError:
+        spec = None
+    if spec is None:
         return {"ok": False, "detail": "crawl4ai is not installed"}
     try:
         from playwright.sync_api import sync_playwright
@@ -190,9 +195,14 @@ def _register_job_routes(
 ) -> None:
     def _run_job(job_id: str, options: ScrapeOptions, ev: threading.Event) -> None:
         try:
-            runner.run(job_id, options, cancel_event=ev)
-        except TypeError:
-            runner.run(job_id, options)
+            params = inspect.signature(runner.run).parameters
+            accepts_cancel = "cancel_event" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+            if accepts_cancel:
+                runner.run(job_id, options, cancel_event=ev)
+            else:
+                runner.run(job_id, options)
         finally:
             with cancels_lock:
                 active_cancels.pop(job_id, None)
@@ -219,7 +229,12 @@ def _register_job_routes(
         ev = threading.Event()
         with cancels_lock:
             active_cancels[job_id] = ev
-        pool.submit(_run_job, job_id, options, ev)
+        try:
+            pool.submit(_run_job, job_id, options, ev)
+        except BaseException:
+            with cancels_lock:
+                active_cancels.pop(job_id, None)
+            raise
         return {"id": job_id}
 
     @app.post("/api/preview")
@@ -287,25 +302,23 @@ def _register_job_routes(
 
     @app.post("/api/jobs/{job_id}/cancel")
     def cancel_job(job_id: str) -> dict[str, bool]:
-        job = database.get_job(job_id)
-        if job is None:
+        if database.get_job(job_id) is None:
             raise HTTPException(status_code=404, detail="Unknown job")
         with cancels_lock:
             ev = active_cancels.get(job_id)
         if ev is not None:
             ev.set()
-        if job["status"] == "queued":
-            database.update_job(job_id, status="cancelled", error="Cancelled by user", finished_at=time.time())
+        database.cancel_queued_job(job_id)
         return {"ok": True}
 
     @app.delete("/api/jobs/{job_id}")
     def delete_job_api(job_id: str) -> dict[str, bool]:
-        job = database.get_job(job_id)
-        if job is None:
+        outcome = database.delete_finished_job(job_id)
+        if outcome == "not_found":
             raise HTTPException(status_code=404, detail="Unknown job")
-        if job["status"] in ("queued", "running"):
+        if outcome == "active":
             raise HTTPException(status_code=409, detail="Stop the running job before deleting it")
-        return {"deleted": database.delete_job(job_id)}
+        return {"deleted": True}
 
     @app.get("/api/jobs/{job_id}/export")
     def export_job(job_id: str, format: str = "csv", q: str | None = None, cols: str | None = None) -> Response:

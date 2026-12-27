@@ -86,6 +86,9 @@ def cmd_scrape(args: argparse.Namespace) -> int:
     except UserError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
+    if not args.dry_run and args.max_records is None:
+        print("Error: -n / --max-records is required unless --dry-run is used.", file=sys.stderr)
+        return 2
     options = ScrapeOptions(
         url=url,
         fields=[f.strip() for f in args.fields.split(",") if f.strip()] if args.fields else None,
@@ -93,7 +96,7 @@ def cmd_scrape(args: argparse.Namespace) -> int:
         field_match=args.field_match,
         login_mode=args.login_mode,
         max_pages=args.max_pages,
-        max_records=args.max_records,
+        max_records=args.max_records or 1,
         respect_robots=not args.no_robots,
         force_browser=args.browser,
         regenerate_schema=args.regenerate,
@@ -101,7 +104,13 @@ def cmd_scrape(args: argparse.Namespace) -> int:
     db = Database()
     try:
         if args.dry_run:
-            info = Pipeline(db).preview(url, respect_robots=not args.no_robots, force_browser=args.browser)
+            from .fetch import FetchError
+
+            try:
+                info = Pipeline(db).preview(url, respect_robots=not args.no_robots, force_browser=args.browser)
+            except (UserError, FetchError) as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
             print(f"Preview: {info['url']} ({info['tier']}, HTTP {info['status']})")
             if info["bot_check"]:
                 print("  Warning: page shows a bot check (captcha).")
@@ -297,8 +306,12 @@ Local web scraper for job offers, deals, and structured tables. Running with no 
   update [--dry-run] [--force]   update to the newest version from git or GitHub (or confirm up to date)
   serve [--port N] [--no-browser]
                                  start the localhost web UI at http://127.0.0.1:8765 (default command)
-  scrape <url> -n N [...]        scrape a URL, HTML/PDF/text/JSON file, or folder to CSV / Excel / JSON
+  scrape <url> [-n N | --dry-run] [...]
+                                 scrape a URL, file, or folder (or preview page 1 with 0 AI calls)
   links <url> [-o FILE]          print every link on a page as JSON (HTTP first, browser fallback)
+  login <url>                    open persistent browser window to sign in once
+  session [status|clear] [--json]
+                                 inspect or clear the saved persistent browser session
   config [list|get|set|reset] [key] [value]
                                  view, change, or reset settings overrides in settings.json
   schemas [list|inspect|clear] [key] [--all]
@@ -373,8 +386,8 @@ def build_parser() -> argparse.ArgumentParser:
              "LLM checks only unmatched names. exact: exact column names only, no LLM call",
     )
     scrape.add_argument(
-        "-n", "--max-records", type=_records, required=True, metavar="N",
-        help=f"How many records to collect (required, 1-{MAX_RECORDS})",
+        "-n", "--max-records", type=_records, default=None, metavar="N",
+        help=f"How many records to collect (required unless --dry-run, 1-{MAX_RECORDS})",
     )
     scrape.add_argument(
         "--max-pages", type=_positive, default=None, metavar="P",
@@ -466,6 +479,8 @@ def main(argv: list[str] | None = None) -> int:
     if raw_argv and raw_argv[0] in ("--port", "--no-browser") or (raw_argv and raw_argv[0].startswith("--port=")):
         raw_argv = ["serve", *raw_argv]
     args = parser.parse_args(raw_argv)
+    if args.command == "scrape" and not args.dry_run and args.max_records is None:
+        parser.error("the following arguments are required: -n/--max-records (unless --dry-run is used)")
     if args.command == "help":
         if args.topic:
             try:

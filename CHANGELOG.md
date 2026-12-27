@@ -1,7 +1,11 @@
 # Changelog
 
+## 0.41.0
+- Fixed verifier findings: inspected `runner.run` signature before passing `cancel_event` (no broad `TypeError` retry), stopped `--login-mode fail` from escalating HTTP login walls to headless Chromium when no saved session exists, and serialized persistent browser profile access with `_PROFILE_LOCK`.
+- Made `cancel_queued_job` and `delete_finished_job` atomic in SQLite, popped `active_cancels` on submit errors, guarded `find_spec("crawl4ai")` against `ValueError`, added `math.isfinite` in `config._parse_float`, hardened `Retry-After` (`isascii()`) and closed retry streams before sleeping, added copy-only auth checks to `GATE_DONE_JS`, propagated `cancel_event` into local file loops, neutralized formulas in UI `#copy-tsv` (plus `×` button CSS & active-job cleanup), stripped `\r` in `export.to_tsv`, fixed `filter_and_order` falsy values (`0`/`False`), made `scrape --dry-run` work without `-n`, caught preview/login errors, updated `USAGE_HELP`, and re-exported `can_open_window` in `fetch.py`.
+
 ## 0.40.0
-- Split `updates.py` into `updates.py` + `updates_apply.py` and extracted auth/session helpers to `auth.py` so every source module stays below 500 LOC (`oversized_count: 0`, `layout_warns: 0`).
+- Split `updates.py` into `updates.py` + `updates_apply.py` and extracted auth/session helpers to `auth.py` (dropping `updates.py` from 543 to 265 LOC and `max_cc` from 26 to 25).
 - Table-driven `config.validate_settings_updates()` via `_validate_numeric_bounds()`, updated all 3 shell completions (`zsh`, `bash`, `pwsh`) for `login`, `session`, `--login-mode`, `--dry-run`, and `accept_language`, and updated `README.md`.
 
 ## 0.39.0

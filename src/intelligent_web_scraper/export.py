@@ -27,7 +27,7 @@ def filter_and_order(
     out = rows
     needle = (q or "").strip().lower()
     if needle:
-        out = [r for r in out if any(needle in str(v or "").lower() for v in r.values())]
+        out = [r for r in out if any(needle in ("" if v is None else str(v)).lower() for v in r.values())]
     if cols:
         wanted = [c.strip() for c in cols if c.strip()]
         if wanted:
@@ -40,9 +40,13 @@ def filter_and_order(
 
 def to_tsv(rows: list[dict[str, Any]]) -> str:
     cols = columns(rows)
-    lines = ["\t".join(_safe_text(c).replace("\t", " ").replace("\n", " ") for c in cols)]
+
+    def _clean(value: Any) -> str:
+        return _safe_text(value).replace("\t", " ").replace("\r", " ").replace("\n", " ")
+
+    lines = ["\t".join(_clean(c) for c in cols)]
     for row in rows:
-        lines.append("\t".join(_safe_text(row.get(c)).replace("\t", " ").replace("\n", " ") for c in cols))
+        lines.append("\t".join(_clean(row.get(c)) for c in cols))
     return "\n".join(lines)
 
 

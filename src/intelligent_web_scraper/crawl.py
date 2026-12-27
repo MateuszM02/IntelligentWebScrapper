@@ -39,6 +39,7 @@ from .fetch import (
     Page,
     Progressive,
     ProgressiveInfo,
+    has_saved_session,
     host_key,
     looks_like_bot_check,
     looks_like_js_shell,
@@ -444,6 +445,11 @@ class WebCrawl:
                 f"Stopped: login required ({reason}) after {self.pages} page(s); records so far are kept."
             )
         if tier == "http":
+            if self.opts.login_mode == "fail" and not has_saved_session():
+                raise LoginRequiredError(
+                    f"Login required ({reason}). Sign in once with: "
+                    f"intelligent-web-scraper login \"{self.url}\" (or use --login-mode window)."
+                )
             raise FetchError(f"login required ({reason})", status=401)
         if getattr(self._fetchers["browser"], "visible", False):
             raise LoginRequiredError(

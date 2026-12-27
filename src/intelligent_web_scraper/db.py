@@ -188,12 +188,34 @@ class Database:
                 (time.time(),),
             )
 
+    def cancel_queued_job(self, job_id: str) -> bool:
+        """Atomically mark a queued job as cancelled so a just-finished job is never overwritten."""
+        with self._tx() as c:
+            cur = c.execute(
+                "UPDATE jobs SET status='cancelled', error='Cancelled by user', finished_at=? "
+                "WHERE id=? AND status='queued'",
+                (time.time(), job_id),
+            )
+            return cur.rowcount > 0
+
     def delete_job(self, job_id: str) -> bool:
         """Delete a job and all of its collected items in one transaction."""
         with self._tx() as c:
             c.execute("DELETE FROM items WHERE job_id=?", (job_id,))
             cur = c.execute("DELETE FROM jobs WHERE id=?", (job_id,))
             return cur.rowcount > 0
+
+    def delete_finished_job(self, job_id: str) -> str:
+        """Atomically delete a finished job; returns 'deleted', 'not_found', or 'active'."""
+        with self._tx() as c:
+            row = c.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if row is None:
+                return "not_found"
+            if row["status"] in ("queued", "running"):
+                return "active"
+            c.execute("DELETE FROM items WHERE job_id=?", (job_id,))
+            c.execute("DELETE FROM jobs WHERE id=?", (job_id,))
+            return "deleted"
 
     # ---- items ---------------------------------------------------------
     def add_items(self, job_id: str, rows: list[dict[str, Any]]) -> None:

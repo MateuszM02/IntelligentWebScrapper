@@ -6,6 +6,7 @@ import html as html_lib
 import json
 import os
 import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,6 +23,7 @@ from .auth import (
     _PASSWORD_INPUT_RE,
     GATE_DONE_JS,
     browser_profile_dir,
+    can_open_window,  # noqa: F401  (re-exported for callers/tests)
     clear_browser_session,  # noqa: F401  (re-exported for server/cli/tests)
     has_saved_session,
 )
@@ -202,11 +204,12 @@ _BINARY_CONTENT_TYPES = {
 _TRANSIENT_STATUSES = (502, 503, 504)  # never retry HTTP 429 immediately: stop politely as tested
 _RETRY_BACKOFF_S = (2.0, 6.0)
 _MAX_RETRY_AFTER_S = 30.0
+_PROFILE_LOCK = threading.Lock()
 
 
 def _retry_after_seconds(resp: httpx.Response, fallback: float) -> float:
     raw = (resp.headers.get("retry-after") or "").strip()
-    if raw.isdigit():
+    if raw.isascii() and raw.isdigit():
         return min(float(raw), _MAX_RETRY_AFTER_S)
     return fallback
 
@@ -229,30 +232,36 @@ class HttpFetcher:
 
     def fetch(self, url: str) -> Page:
         for attempt in range(self._max_retries + 1):
+            retry_wait: float | None = None
             try:
                 with self._client.stream("GET", url) as resp:
                     if resp.status_code in _TRANSIENT_STATUSES and attempt < self._max_retries:
-                        wait = _retry_after_seconds(resp, _RETRY_BACKOFF_S[min(attempt, len(_RETRY_BACKOFF_S) - 1)])
-                        self._sleep(wait)
-                        continue
-                    if resp.status_code >= 400:
-                        raise FetchError(f"{url} answered HTTP {resp.status_code}", status=resp.status_code)
-                    ctype = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
-                    if ctype.startswith(_BINARY_CONTENT_PREFIXES) or ctype in _BINARY_CONTENT_TYPES:
-                        raise FetchError(f"{url} returned non-HTML content ({ctype})", browser_may_help=False)
-                    chunks: list[bytes] = []
-                    total = 0
-                    for chunk in resp.iter_bytes():
-                        total += len(chunk)
-                        if total > MAX_HTML_BYTES:
-                            raise FetchError(f"{url} exceeds the {MAX_HTML_BYTES // (1024 * 1024)} MB response limit", browser_may_help=False)
-                        chunks.append(chunk)
-                    raw = b"".join(chunks)
-                    enc = resp.encoding or "utf-8"
-                    text = raw.decode(enc, errors="replace")
-                    return Page(url=str(resp.url), html=text, status=resp.status_code, tier="http")
+                        retry_wait = _retry_after_seconds(
+                            resp, _RETRY_BACKOFF_S[min(attempt, len(_RETRY_BACKOFF_S) - 1)]
+                        )
+                    else:
+                        if resp.status_code >= 400:
+                            raise FetchError(f"{url} answered HTTP {resp.status_code}", status=resp.status_code)
+                        ctype = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+                        if ctype.startswith(_BINARY_CONTENT_PREFIXES) or ctype in _BINARY_CONTENT_TYPES:
+                            raise FetchError(f"{url} returned non-HTML content ({ctype})", browser_may_help=False)
+                        chunks: list[bytes] = []
+                        total = 0
+                        for chunk in resp.iter_bytes():
+                            total += len(chunk)
+                            if total > MAX_HTML_BYTES:
+                                raise FetchError(
+                                    f"{url} exceeds the {MAX_HTML_BYTES // (1024 * 1024)} MB response limit",
+                                    browser_may_help=False,
+                                )
+                            chunks.append(chunk)
+                        raw = b"".join(chunks)
+                        enc = resp.encoding or "utf-8"
+                        return Page(url=str(resp.url), html=raw.decode(enc, errors="replace"), status=resp.status_code, tier="http")
             except httpx.HTTPError as exc:
                 raise FetchError(f"HTTP request failed: {exc}") from exc
+            if retry_wait is not None:
+                self._sleep(retry_wait)
         raise FetchError(f"{url} failed after {self._max_retries + 1} attempts")
 
     def close(self) -> None:
@@ -314,25 +323,30 @@ def open_login_window(url: str, settings: Settings | None = None) -> None:
         raise BrowserUnavailable("Playwright is not installed. Run: intelligent-web-scraper setup") from exc
     profile = browser_profile_dir()
     profile.mkdir(parents=True, exist_ok=True)
-    with sync_playwright() as p:
-        ctx = p.chromium.launch_persistent_context(
-            str(profile),
-            headless=os.environ.get("INTELLIGENT_WEB_SCRAPER_HIDE_WINDOW") == "1",
-            user_agent=s.user_agent if os.environ.get("INTELLIGENT_WEB_SCRAPER_KEEP_UA") == "1" else None,
-        )
-        try:
-            page = ctx.pages[0] if ctx.pages else ctx.new_page()
-            page.goto(target, wait_until="load", timeout=60_000)
-            while ctx.pages:
-                try:
-                    ctx.pages[0].wait_for_timeout(1000)
-                except Exception:  # noqa: BLE001 - browser/tab closed by user
-                    break
-        finally:
+    if not _PROFILE_LOCK.acquire(blocking=False):
+        raise BrowserUnavailable("Saved browser profile is already in use by another fetch or login window.")
+    try:
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                str(profile),
+                headless=os.environ.get("INTELLIGENT_WEB_SCRAPER_HIDE_WINDOW") == "1",
+                user_agent=s.user_agent if os.environ.get("INTELLIGENT_WEB_SCRAPER_KEEP_UA") == "1" else None,
+            )
             try:
-                ctx.close()
-            except Exception:  # noqa: BLE001, S110
-                pass
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                page.goto(target, wait_until="load", timeout=60_000)
+                while ctx.pages:
+                    try:
+                        ctx.pages[0].wait_for_timeout(1000)
+                    except Exception:  # noqa: BLE001 - browser/tab closed by user
+                        break
+            finally:
+                try:
+                    ctx.close()
+                except Exception:  # noqa: BLE001, S110
+                    pass
+    finally:
+        _PROFILE_LOCK.release()
 
 
 class BrowserFetcher:
@@ -350,20 +364,25 @@ class BrowserFetcher:
         except ImportError as exc:  # pragma: no cover - depends on the install
             raise BrowserUnavailable("crawl4ai is not installed") from exc
         self._settings, self.visible = settings, visible
+        self._holds_profile_lock = False
         self._loop = asyncio.new_event_loop()
         window = {}
-        if visible:
-            window = {
-                "headless": os.environ.get("INTELLIGENT_WEB_SCRAPER_HIDE_WINDOW") == "1",   # tests
-                "use_persistent_context": True,
-                "user_data_dir": str(browser_profile_dir()),
-                "user_agent": "",    # the browser's own: sites (ceneo.pl) re-challenge the scraper's UA forever
-            }
-        elif has_saved_session() and os.environ.get("INTELLIGENT_WEB_SCRAPER_IGNORE_PROFILE") != "1":
-            window = {
-                "use_persistent_context": True,
-                "user_data_dir": str(browser_profile_dir()),
-            }
+        wants_persistent = visible or (
+            has_saved_session() and os.environ.get("INTELLIGENT_WEB_SCRAPER_IGNORE_PROFILE") != "1"
+        )
+        if wants_persistent:
+            if _PROFILE_LOCK.acquire(blocking=False):
+                self._holds_profile_lock = True
+                window = {
+                    "use_persistent_context": True,
+                    "user_data_dir": str(browser_profile_dir()),
+                }
+                if visible:
+                    window["headless"] = os.environ.get("INTELLIGENT_WEB_SCRAPER_HIDE_WINDOW") == "1"
+                    window["user_agent"] = ""
+            elif visible:
+                self._loop.close()
+                raise BrowserUnavailable("Saved browser profile is already in use by another fetch or login window.")
         self._crawler = AsyncWebCrawler(
             config=BrowserConfig(**{"headless": True, "verbose": False, "user_agent": settings.user_agent, **window})
         )
@@ -374,6 +393,9 @@ class BrowserFetcher:
             self._loop.run_until_complete(self._crawler.start())
         except Exception as exc:
             self._loop.close()
+            if self._holds_profile_lock:
+                self._holds_profile_lock = False
+                _PROFILE_LOCK.release()
             first_line = (str(exc).strip().splitlines() or ["unknown error"])[0][:200]
             raise BrowserUnavailable(
                 f"Could not start Chromium ({first_line}). Run `intelligent-web-scraper setup` to install it."
@@ -443,6 +465,9 @@ class BrowserFetcher:
             pass
         finally:
             self._loop.close()
+            if self._holds_profile_lock:
+                self._holds_profile_lock = False
+                _PROFILE_LOCK.release()
 
 
 ROBOTS_AGENT = "IntelligentWebScraper"     # robots.txt rules for this name apply, else those for "*"

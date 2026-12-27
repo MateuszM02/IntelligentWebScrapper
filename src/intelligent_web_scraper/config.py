@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import tempfile
@@ -395,7 +396,7 @@ def _parse_float(raw: Any, default: float, minimum: float = 0.0) -> float:
         return default
     try:
         val = float(raw)
-        return val if val >= minimum else default
+        return val if math.isfinite(val) and val >= minimum else default
     except (TypeError, ValueError):
         return default
 

@@ -39,8 +39,10 @@ def test_looks_like_login_wall_signals_and_false_positives():
     assert fetch.looks_like_login_wall("<div>Welcome</div>", "https://example.com/login", "https://example.com/login") is None
 
 
-def test_login_wall_fail_mode_exits_fast_with_zero_ai_calls(db):
+def test_login_wall_fail_mode_exits_fast_with_zero_ai_calls(db, monkeypatch):
+    monkeypatch.setattr(crawl, "has_saved_session", lambda: False)
     ai_calls = 0
+    tiers_opened: list[str] = []
 
     def fake_gen(*_a, **_kw):
         nonlocal ai_calls
@@ -51,6 +53,7 @@ def test_login_wall_fail_mode_exits_fast_with_zero_ai_calls(db):
         def __init__(self, tier: str) -> None:
             self.tier = tier
             self.visible = tier == "window"
+            tiers_opened.append(tier)
 
         def fetch(self, url: str) -> fetch.Page:
             return fetch.Page(url="https://example.com/login", html='<form><input type="password"></form>', status=200, tier=self.tier)
@@ -69,6 +72,7 @@ def test_login_wall_fail_mode_exits_fast_with_zero_ai_calls(db):
     with pytest.raises(fetch.LoginRequiredError, match="login"):
         wc.run()
     assert ai_calls == 0
+    assert tiers_opened == ["http"]
 
 
 def test_login_wall_window_escalation_and_page2_expiry(db, monkeypatch):

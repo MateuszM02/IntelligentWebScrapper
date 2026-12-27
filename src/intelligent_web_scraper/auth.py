@@ -38,6 +38,8 @@ GATE_DONE_JS = """() => {
   const hasPassword = !!document.querySelector('input[type="password"], input[autocomplete="current-password"]');
   if ((onLoginPath || onLoginHost) && textLen <= 2500) return false;
   if (hasPassword && textLen <= 2500) return false;
+  const bodyText = document.body.innerText || '';
+  if (textLen <= 1200 && /(?:sign in to (?:continue|view|access)|log in to (?:continue|view|access)|please (?:sign|log) in|authentication required|zaloguj się(?:,\\s*aby|\\s+aby)|wymaga(?:ne)? logowani)/i.test(bodyText)) return false;
   return true;
 }"""
 
